@@ -1,5 +1,5 @@
 import { MAX_SIDE, loadImage, detectQuad, warp, rotate, applyFilter, canvasToBlob, makeCanvas, extractSignature, alphaToSignature, FILTERS, orderQuad } from './imgproc.js';
-import { recognize, analyse, buildName, todayIso, findSignatureSpots, placeSignature, boxFor } from './ocr.js';
+import { recognize, analyse, learnTitle, buildName, todayIso, findSignatureSpots, placeSignature, boxFor } from './ocr.js';
 import { buildPdf } from './pdf.js';
 import * as db from './db.js';
 import { loadPdfPages, stampPdf } from './pdfin.js';
@@ -762,7 +762,9 @@ async function openSave() {
   if (!doc.pages.length) return;
   await ensureOcr(doc.pages, 'Text wird erkannt');
   if (!doc.fields) {
-    doc.fields = analyse(doc.pages.map(p => p.ocr));
+    const a = analyse(doc.pages.map(p => p.ocr));
+    doc.meta = a.meta;
+    doc.fields = { date: a.date, title: a.title, amount: a.amount };
     if (doc.kind === 'pdf' && !doc.fields.title) doc.fields.title = doc.srcName.replace(/\.pdf$/i, '');
   }
   const allText = doc.pages.map(p => p.ocr ? p.ocr.text : '').join('\n');
@@ -838,6 +840,7 @@ $('#btnSave').onclick = async () => {
     }
     const tc = await loadImage(doc.kind === 'pdf' ? await finalJpeg(doc.pages[0]) : doc.pages[0].view, 240);
     if (category && category !== doc.suggestedCat) learn(fields.title, category);
+    learnTitle(doc.meta, fields.title);
     const record = {
       id: doc.id, created: doc.created, updated: Date.now(), name, fields, category, kind: doc.kind || 'scan',
       original: doc.original, srcName: doc.srcName, drive: doc.drive || null, drivePending: wantDrive(),
