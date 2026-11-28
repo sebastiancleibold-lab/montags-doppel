@@ -118,18 +118,149 @@ export function guessAmount(lines) {
 }
 
 const SKIP_TITLE = /^(rechnung|quittung|kassenbon|beleg|lieferschein|datum|seite|page|tel|telefon|fax|e-?mail|www|http|kunden|nr|steuer|ust|iban|bic|herr|frau|an|von|betreff|kopie|original)\b/i;
+const LEGAL = /\b(gmbh|ag|kg|ohg|ug|se|gbr|mbh|eg|e\.\s?v\.?|e\.\s?k\.?|ltd|inc|kgaa)\b\.?/i;
+const LEGAL_G = new RegExp(LEGAL.source, 'gi');
+const BANKLINE = /(iban|bic|bankverbindung|konto|blz|swift)/i;
 
-export function guessTitle(lines) {
-  for (const l of lines.slice(0, 8)) {
-    let t = l.text.replace(/[|_~*#<>»«"„“]/g, ' ').trim();
-    if (t.replace(/[^A-Za-zÄÖÜäöüß]/g, '').length < 3) continue;
-    if (SKIP_TITLE.test(t)) continue;
-    if (/\d{4,}/.test(t) && !/[A-Za-z]{4,}/.test(t)) continue;
-    t = t.replace(/\b(gmbh|ag|kg|ohg|ug|e\.?\s?k\.?|mbh|co\.?|&|und|se|ltd|inc)\b\.?/gi, ' ');
-    const words = t.split(/\s+/).filter(w => /[A-Za-zÄÖÜäöüß]{2,}/.test(w)).slice(0, 3);
-    if (words.length) return camel(words.join(' '));
+// Bekannte Absender: [Name im Dateinamen, Muster]
+const KNOWN = [
+  ['Telekom', /telekom/i], ['Vodafone', /vodafone/i], ['O2', /\bo2\b|telef[oó]nica/i], ['1und1', /1\s?&\s?1\b|1und1/i], ['Congstar', /congstar/i],
+  ['Amazon', /amazon/i], ['Ikea', /\bikea\b/i], ['PayPal', /paypal/i], ['Zalando', /zalando/i], ['MediaMarkt', /media\s?markt/i], ['Apple', /\bapple\b/i],
+  ['DeutscheBahn', /deutsche bahn|\bdb fernverkehr|db vertrieb/i], ['Lufthansa', /lufthansa/i], ['ADAC', /\badac\b/i], ['DHL', /\bdhl\b/i],
+  ['Allianz', /allianz/i], ['HUK', /huk[\s-]?coburg|\bhuk24\b/i], ['Ergo', /\bergo\b/i], ['AXA', /\baxa\b/i], ['Generali', /generali/i], ['DEVK', /\bdevk\b/i],
+  ['RuV', /r\s?\+\s?v\s+(allgemeine|lebens|kranken|versicherung)/i], ['Debeka', /debeka/i], ['SignalIduna', /signal\s?iduna/i], ['Hanse Merkur', /hanse\s?merkur/i],
+  ['Barmer', /barmer/i], ['DAK', /\bdak\b/i], ['AOK', /\baok\b/i], ['TK', /techniker krankenkasse/i], ['IKK', /\bikk\b/i],
+  ['Rentenversicherung', /deutsche rentenversicherung/i], ['Finanzamt', /finanzamt/i], ['Rundfunkbeitrag', /rundfunkbeitrag|beitragsservice/i],
+  ['Arbeitsagentur', /agentur f(ü|ue|u)r arbeit/i], ['Jobcenter', /jobcenter/i], ['Familienkasse', /familienkasse/i], ['Amtsgericht', /amtsgericht/i],
+  ['KVR', /kreisverwaltungsreferat/i], ['StadtMuenchen', /landeshauptstadt m(ü|ue|u)nchen/i], ['StadtLeipzig', /\bstadt leipzig\b/i],
+  ['SWM', /\bswm\b|stadtwerke m(ü|ue|u)nchen/i], ['StadtwerkeLeipzig', /leipziger stadtwerke|stadtwerke leipzig/i], ['EON', /\be\.?on\b/i], ['Vattenfall', /vattenfall/i], ['EnBW', /\benbw\b/i],
+  ['Sparkasse', /sparkasse/i], ['Volksbank', /volksbank|raiffeisenbank/i], ['ING', /\bing[\s-]?diba\b|\bing deutschland\b/i], ['DKB', /\bdkb\b|deutsche kreditbank/i],
+  ['Commerzbank', /commerzbank/i], ['Postbank', /postbank/i], ['DeutscheBank', /deutsche bank/i], ['Comdirect', /comdirect/i], ['Consorsbank', /consorsbank/i], ['TradeRepublic', /trade republic/i],
+];
+const KNOWN_DOMAIN = { telekom: 'Telekom', 'o2online': 'O2', '1und1': '1und1', ing: 'ING', dkb: 'DKB', tk: 'TK', aok: 'AOK', bahn: 'DeutscheBahn', elster: 'Finanzamt', 'huk24': 'HUK', 'huk': 'HUK', swm: 'SWM', paypal: 'PayPal', ikea: 'Ikea', adac: 'ADAC', dak: 'DAK', 'arbeitsagentur': 'Arbeitsagentur', 'deutsche-rentenversicherung': 'Rentenversicherung', 'rundfunkbeitrag': 'Rundfunkbeitrag' };
+const MAILHOSTS = /^(gmail|googlemail|gmx|web|t-online|outlook|hotmail|live|icloud|me|yahoo|posteo|mailbox|freenet|aol|arcor|online|email|mail)$/i;
+
+// Dokumentarten: das Wort endet auf einen dieser Stämme (Stromrechnung, Mietvertrag, Steuerbescheid …)
+const DOCTYPE = /(rechnung|mahnung|zahlungserinnerung|gutschrift|bescheid|vertrag|k(ü|ue)ndigung|best(ä|ae)tigung|angebot|kostenvoranschlag|lieferschein|kontoauszug|quittung|kassenbon|police|versicherungsschein|bescheinigung|nachweis|befund|arztbrief|rezept|protokoll|antrag|vollmacht|zeugnis|einladung|bestellung|beitragsanpassung|mitteilung|abrechnung|zertifikat|urkunde|ticket|buchung)$/i;
+const NOT_TYPE = /^(ihre|ihrer|unsere|diese|eine|einer|der|die|das)$/i;
+
+function letters(s) { return s.replace(/[^A-Za-zÄÖÜäöüß]/g, ''); }
+function tidyName(s) {
+  s = s.replace(/[|_~*#<>»«"„“©®™]/g, ' ').replace(/\b(dr|med|prof|dipl|ing|dent|vet|rer|nat|univ)\.(\s|$)/gi, ' ').replace(LEGAL_G, ' ').replace(/&|\bund\b|\bco\.?\b/gi, ' ').replace(/\s+/g, ' ').trim();
+  const words = s.split(' ').filter(w => /[A-Za-zÄÖÜäöüß]{2,}/.test(w)).slice(0, 3);
+  return words.join(' ');
+}
+function pageH(lines) { return Math.max(1, ...lines.map(l => (l.bbox ? l.bbox.y1 : 0))); }
+function lineH(l) { return l.bbox ? l.bbox.y1 - l.bbox.y0 : 0; }
+function median(a) { if (!a.length) return 0; const s = [...a].sort((x, y) => x - y); return s[Math.floor(s.length / 2)]; }
+
+function domainSender(text) {
+  const re = /(?:www\.|@|https?:\/\/|(?:^|[\s(<:,;]))((?:[a-z0-9-]+\.)*?)([a-z0-9-]{3,})\.(de|com|net|org|eu|info|at|ch|io|shop)\b/gi;
+  const count = {}; let m;
+  while ((m = re.exec(text))) { const lab = m[2].toLowerCase(); if (MAILHOSTS.test(lab)) continue; count[lab] = (count[lab] || 0) + 1; }
+  const best = Object.entries(count).sort((a, b) => b[1] - a[1])[0];
+  if (!best) return null;
+  const lab = best[0];
+  const name = KNOWN_DOMAIN[lab] || (lab.length <= 3 ? lab.toUpperCase() : lab.split('-').map(w => w[0].toUpperCase() + w.slice(1)).join(''));
+  return { key: 'd:' + lab, name };
+}
+
+// Absender + Dokumentart aus den Zeilen der ersten Seite
+export function senderAndType(lines) {
+  const H = pageH(lines);
+  const top = lines.filter(l => !l.bbox || l.bbox.y0 < H * 0.42);
+  const foot = lines.slice(-8);
+  const medH = median(lines.map(lineH).filter(Boolean)) || 1;
+  const text = lines.map(l => l.text).join('\n');
+
+  // --- Dokumentart: Wort-Kandidaten, bevorzugt Überschriften und weit oben
+  let doctype = '', bestScore = -1;
+  lines.forEach((l, i) => {
+    if (l.bbox && l.bbox.y0 > H * 0.75) return;
+    const words = l.text.split(/\s+/);
+    for (let j = 0; j < words.length; j++) {
+      const w = words[j].replace(/[^A-Za-zÄÖÜäöüß-]/g, '').replace(/^-+|-+$/g, '');
+      if (w.length < 5 || w.length > 32 || !DOCTYPE.test(w) || NOT_TYPE.test(w)) continue;
+      const rel = lineH(l) / medH;
+      let s = (rel > 1.2 ? 3 : 0) + (words.length <= 5 ? 2 : 0) + (j === 0 ? 1 : 0) + (1 - i / Math.max(1, lines.length));
+      if (/^betreff/i.test(l.text)) s += 2;
+      if (/^(ihre|ihr|unsere|die|der|zur|zum|mit|in|zu|f(ü|u)r)$/i.test(words[j - 1] || '')) s -= 1.5;
+      if (s > bestScore) { bestScore = s; doctype = w[0].toUpperCase() + w.slice(1); }
+    }
+  });
+  if (/^zahlungserinnerung$/i.test(doctype)) doctype = 'Mahnung';
+
+  // --- Absender
+  let sender = null;
+  const topText = top.filter(l => !BANKLINE.test(l.text)).map(l => l.text).join('\n');
+  // 1. bekannter Absender im Briefkopf
+  let kpos = Infinity;
+  for (const [name, re] of KNOWN) { const m = topText.match(re); if (m && m.index < kpos) { kpos = m.index; sender = { key: 'k:' + name, name }; } }
+  // 2. Zeile mit Rechtsform (GmbH, AG …) im Briefkopf oder in der Fußzeile
+  if (!sender) {
+    for (const l of [...top, ...foot]) {
+      if (BANKLINE.test(l.text)) continue;
+      for (const seg of l.text.split(/\s[·•|–-]\s|[·•|]|,\s/)) {
+        if (!LEGAL.test(seg)) continue;
+        const pre = seg.slice(0, seg.search(LEGAL));
+        const n = tidyName(pre);
+        if (letters(n).length >= 3 && !SKIP_TITLE.test(n)) { sender = { key: 'l:' + n.toLowerCase(), name: n }; break; }
+      }
+      if (sender) break;
+    }
   }
-  return '';
+  // 3. Webadresse / E-Mail
+  const dom = domainSender(text);
+  if (!sender && dom) sender = dom;
+  // 4. größte Schrift im Briefkopf (meist das Logo)
+  if (!sender) {
+    const cands = top.filter(l => letters(l.text).length >= 3 && !SKIP_TITLE.test(l.text.trim()) && !/\d{4,}/.test(l.text) && lineH(l) >= medH * 1.3)
+      .sort((a, b) => lineH(b) - lineH(a));
+    for (const l of cands) {
+      const n = tidyName(l.text);
+      if (n && !(DOCTYPE.test(letters(n)) && n.split(' ').length === 1)) { sender = { key: 'f:' + n.toLowerCase(), name: n }; break; }
+    }
+  }
+  // 5. alte Regel: erste brauchbare Zeile
+  if (!sender) {
+    for (const l of lines.slice(0, 8)) {
+      const t = l.text.replace(/[|_~*#<>»«"„“]/g, ' ').trim();
+      if (letters(t).length < 3 || SKIP_TITLE.test(t)) continue;
+      if (/\d{4,}/.test(t) && !/[A-Za-z]{4,}/.test(t)) continue;
+      const n = tidyName(t);
+      if (n) { sender = { key: '', name: n }; break; }
+    }
+  }
+  // Schlüssel zum Lernen: Webadresse ist am stabilsten
+  const key = dom ? dom.key : (sender ? sender.key : '');
+  return { sender: sender ? sender.name : '', doctype, key };
+}
+
+// ---------- Gelernte Titel je Absender ----------
+const LKEY = 'sc_titles';
+function getLearned() { try { return JSON.parse(localStorage.getItem(LKEY) || '{}'); } catch { return {}; } }
+function setLearned(v) { try { localStorage.setItem(LKEY, JSON.stringify(v)); } catch {} }
+
+export function composeTitle({ sender, doctype, key }, learned = getLearned()[key]) {
+  if (learned && !learned.typed) return learned.name;
+  const name = (learned && learned.name) || sender || '';
+  if (!doctype) return name;
+  if (camel(name).toLowerCase().includes(camel(doctype).toLowerCase())) return name;
+  return (name ? name + ' ' : '') + doctype;
+}
+
+// Merkt sich, wie Sebastian den Titel für diesen Absender korrigiert hat
+export function learnTitle(meta, userTitle) {
+  if (!meta || !meta.key || !userTitle) return;
+  const strip = t => camel(t || '').replace(/(MUC|LPZ)$/, '');
+  const u = strip(userTitle);
+  if (!u || u === strip(meta.title)) return;
+  const parts = u.match(/[A-Z0-9][a-z0-9]*|[a-z0-9]+/g) || [u];
+  const last = parts[parts.length - 1];
+  const typed = parts.length > 1 && DOCTYPE.test(last);
+  const name = typed ? parts.slice(0, -1).join('') : u;
+  if (!name) return;
+  const l = getLearned(); l[meta.key] = { name, typed }; setLearned(l);
 }
 
 export function camel(s) {
@@ -154,10 +285,12 @@ export function citySuffix(lines) {
 export function analyse(ocrPages) {
   const lines = ocrPages.flatMap(p => p.lines);
   const text = ocrPages.map(p => p.text).join('\n');
-  let title = guessTitle(lines);
-  const suf = citySuffix(ocrPages[0]?.lines || []);
-  if (title && suf && !title.endsWith(suf)) title = title.replace(/Muenchen|Munchen|Leipzig/g, '') + suf;
-  return { date: guessDate(text), title, amount: guessAmount(lines) };
+  const first = ocrPages[0]?.lines || lines;
+  const st = senderAndType(first);
+  let title = composeTitle(st);
+  const suf = citySuffix(first);
+  if (title && suf && !camel(title).endsWith(suf)) title = title.replace(/M(ü|ue|u)nchen|Leipzig/gi, '').trim() + ' ' + suf;
+  return { date: guessDate(text), title, amount: guessAmount(lines), meta: { ...st, title } };
 }
 
 export function buildName({ date, title, amount }) {
