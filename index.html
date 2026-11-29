@@ -763,17 +763,26 @@ function dayForm(datum, act, p){
   if(act === 'out'){ title = `${esc(p)} am ${fmtLong(datum)}`; body = `<p class="muted small" style="margin:0">Abmelden (krank, verhindert). Optional direkt einen Ersatz eintragen.</p>`; }
   else if(act === 'in'){ title = `${esc(p)} wieder dabei?`; body = `<p class="muted small" style="margin:0">${fmtLong(datum)}. ${d.spieler.length >= 4 ? 'Achtung: Es sind schon 4 Spieler eingeteilt, wähle wer dafür rausgeht.' : ''}</p>`; }
   else { title = `Ersatz für ${fmtLong(datum)}`; body = ''; }
-  const subField = act !== 'in' ? `<label>${act==='add'?'Ersatzspieler':'Ersatz (optional)'}</label><input list="subs" id="d-sub" placeholder="Name, z. B. Flo">
-    <datalist id="subs">${subs.map(n => `<option value="${esc(n)}">`).join('')}</datalist>` : '';
+  const stamm = REGULARS.filter(n => cands.includes(n));
+  const weitere = subs.filter(n => !REGULARS.includes(n));
+  const o = n => `<option>${esc(n)}</option>`;
+  const subField = act !== 'in' ? `<label>${act==='add'?'Ersatzspieler':'Ersatz (optional)'}</label><select id="d-sel">
+      <option value="">${act==='add'?'– Spieler wählen –':'– kein Ersatz –'}</option>
+      ${stamm.length ? `<optgroup label="Stammspieler">${stamm.map(o).join('')}</optgroup>` : ''}
+      ${weitere.length ? `<optgroup label="Ersatz / weitere">${weitere.map(o).join('')}</optgroup>` : ''}
+      <option value="${GAST}">Anderer Name / neuer Spieler …</option>
+    </select><input id="d-sub" class="gast" placeholder="Name eintragen" hidden>` : '';
   const outField = act === 'in' && d.spieler.length >= 4 ? `<label>Wer geht raus?</label><select id="d-out">${d.spieler.map(n => `<option>${esc(n)}</option>`).join('')}</select>` : '';
   openSheet(`<h2>${title}</h2>${body}${subField}${outField}${pinField()}<div class="err" id="d-err"></div>
     <div class="btns"><button class="btn" id="d-cancel">Abbrechen</button>
     <button class="btn primary" id="d-ok">${act==='out'?'Abmelden':act==='in'?'Wieder anmelden':'Eintragen'}</button></div>`, (el, close) => {
     el.querySelector('#d-cancel').onclick = close;
     const err = el.querySelector('#d-err');
+    const dsel = el.querySelector('#d-sel'), dsub = el.querySelector('#d-sub');
+    if(dsel) dsel.onchange = () => { dsub.hidden = dsel.value !== GAST; if(!dsub.hidden) dsub.focus(); };
     el.querySelector('#d-ok').onclick = async e => {
       let sp = d.spieler.slice(), ab = d.abgemeldet.slice();
-      const sub = el.querySelector('#d-sub')?.value.trim();
+      const sub = dsel ? al(dsel.value === GAST ? dsub.value.trim() : dsel.value) : '';
       if(sub && busy.has(sub)) return err.textContent = `${sub} ist an dem Tag schon eingetragen.`;
       if(act === 'out'){ sp = sp.filter(x => x !== p); ab.push(p); if(sub) sp.push(sub); }
       else if(act === 'add'){ if(!sub) return err.textContent = 'Bitte einen Namen eintragen.'; sp.push(sub); }
