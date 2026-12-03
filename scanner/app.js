@@ -20,7 +20,7 @@ const cfg = {
   get city() { return store.get('city', ''); },
   get prefer() { return store.get('prefer', ''); },
   get autoDate() { return store.get('autoDate', true); },
-  get filter() { return store.get('filter2', 'bw'); },
+  get filter() { return store.get('filter3', 'gray'); },
 };
 
 // ---------- kleine UI-Helfer ----------
@@ -96,7 +96,7 @@ async function renderPage(p) {
     warpCache.key = key; warpCache.canvas = w;
   }
   const out = applyFilter(rotate(w, p.rot), p.filter);
-  p.view = await canvasToBlob(out, 'image/jpeg', 0.9);
+  p.view = await canvasToBlob(out, 'image/jpeg', 0.94);
   p.vw = out.width; p.vh = out.height;
   setUrl(p);
   p.ocr = null;
@@ -277,7 +277,7 @@ async function addFiles(files, askCrop) {
       finalQuad = r.quad; rot = r.rot;
     }
     busy('Seite wird aufbereitet…'); await nextFrame();
-    const p = { id: uid(), src: await canvasToBlob(c, 'image/jpeg', 0.92), sw: c.width, sh: c.height, quad: finalQuad, rot, filter: cfg.filter, marks: [] };
+    const p = { id: uid(), src: await canvasToBlob(c, 'image/jpeg', 0.95), sw: c.width, sh: c.height, quad: finalQuad, rot, filter: cfg.filter, marks: [] };
     srcCache.id = p.id; srcCache.canvas = c;
     await renderPage(p);
     doc.pages.push(p);
@@ -804,7 +804,7 @@ async function finalJpeg(p) {
       g.fillText(m.text, m.x * c.width, m.y * c.height);
     }
   }
-  return canvasToBlob(c, 'image/jpeg', 0.85);
+  return canvasToBlob(c, 'image/jpeg', 0.92);
 }
 
 const wantDrive = () => drive.driveConfigured() && drive.driveCfg.auto;
@@ -942,7 +942,7 @@ $('#setBack').onclick = () => { show('home'); refreshList(); };
 $('#setCity').oninput = e => store.set('city', e.target.value.trim());
 $('#setPrefer').oninput = e => store.set('prefer', e.target.value.trim());
 $('#setAutoDate').onchange = e => store.set('autoDate', e.target.checked);
-$('#setFilter').onchange = e => store.set('filter2', e.target.value);
+$('#setFilter').onchange = e => store.set('filter3', e.target.value);
 $('#sigDraw').onclick = async () => { await drawSignature(); openSettings(); };
 $('#sigPhoto').onclick = async () => { await photoSignature(); openSettings(); };
 $('#sigImage').onclick = async () => {
