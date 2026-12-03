@@ -1,7 +1,7 @@
 // Bildverarbeitung: Kantenerkennung, Entzerrung, Filter, Unterschrift freistellen.
 // Alles läuft lokal im Browser auf Canvas-Pixeldaten.
 
-export const MAX_SIDE = 2600;
+export const MAX_SIDE = 3200;
 
 export function makeCanvas(w, h) {
   const c = document.createElement('canvas');
@@ -539,9 +539,11 @@ export function applyFilter(canvas, filter) {
     for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
       const i = y * w + x, j = i * 4, b = bgAt(bg, x, y);
       if (filter === 'gray') {
+        // Papier aufhellen, Schrift kräftiger, aber Graustufen erhalten
         const v = Math.min(255, L[i] / b * 255);
-        const c = 255 - (255 - v) * 1.35;
-        d[j] = d[j + 1] = d[j + 2] = c < 0 ? 0 : c;
+        let c = 255 - (255 - v) * 1.25;
+        c = c <= 0 ? 0 : GRAY_LUT[c | 0];
+        d[j] = c;
       } else {
         const k = 255 / b;
         for (let c = 0; c < 3; c++) {
@@ -555,8 +557,26 @@ export function applyFilter(canvas, filter) {
       }
     }
   }
+  if (filter === 'gray') sharpenGray(d, w, h);
   og.putImageData(img, 0, 0);
   return out;
+}
+
+// Graustufen: dunkle Töne kräftiger (Gamma), fast weißes Papier ganz weiß
+const GRAY_LUT = new Uint8ClampedArray(256).map((_, i) => (i >= 236 ? 255 : 255 * Math.pow(i / 236, 1.5)));
+
+// Leichtes Nachschärfen (Unscharf maskieren, 3×3) auf Kanal 0, Ergebnis in alle Kanäle
+function sharpenGray(d, w, h, amount = 0.8) {
+  const V = new Uint8ClampedArray(w * h);
+  for (let i = 0; i < w * h; i++) V[i] = d[i * 4];
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x;
+    let s = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) { const yy = y + dy; if (yy < 0 || yy >= h) continue; for (let dx = -1; dx <= 1; dx++) { const xx = x + dx; if (xx < 0 || xx >= w) continue; s += V[yy * w + xx]; n++; } }
+    const v = V[i] + (V[i] - s / n) * amount;
+    const j = i * 4;
+    d[j] = d[j + 1] = d[j + 2] = v < 0 ? 0 : v > 255 ? 255 : v;
+  }
 }
 
 // ---------- Unterschrift ----------
