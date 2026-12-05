@@ -65,7 +65,8 @@ export function suggestCategory(text, title) {
     for (const k of kws) { let i = t.indexOf(k); while (i >= 0) { s++; i = t.indexOf(k, i + 1); } }
     if (s > bs) { bs = s; best = c.name; }
   }
-  return best || (cats.find(c => c.name === 'Sonstiges') || cats[cats.length - 1] || { name: '' }).name;
+  // ohne Treffer: „Sonstiges“, falls es den Ordner gibt, sonst direkt in Scanner/
+  return best || (cats.find(c => c.name === 'Sonstiges') || { name: '' }).name;
 }
 
 export function learn(title, cat) {

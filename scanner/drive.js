@@ -150,3 +150,6 @@ export async function download(id) {
 export async function trash(id) {
   return api(`https://www.googleapis.com/drive/v3/files/${id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
 }
+
+// Kategorie-Ordner unter Scanner/ anlegen (falls nicht vorhanden)
+export async function ensureFolder(name) { return folder(name, await folder(driveCfg.root)); }

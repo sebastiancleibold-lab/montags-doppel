@@ -252,10 +252,14 @@ async function syncDrive({ quiet = true } = {}) {
         drive: { id: f.id, folder: f.folder }, drivePending: false, pages: [], text: '' });
       added++;
     }
-    // Kategorie-Ordner aus Drive als Kategorien übernehmen
-    const cats = getCats(); let newCat = false;
-    for (const n of Object.keys(remote.folders)) if (!cats.some(c => c.name === n)) { cats.splice(Math.max(0, cats.length - 1), 0, { name: n, kw: '' }); newCat = true; }
-    if (newCat) setCats(cats);
+    // Kategorien = genau die Unterordner von Scanner/ in Drive (Stichwörter gleichnamiger Kategorien bleiben erhalten).
+    // Nur Kategorien noch nicht hochgeladener Scans bleiben zusätzlich stehen, bis ihr Ordner beim Upload angelegt ist.
+    const old = getCats();
+    const keep = new Set((await db.allDocs()).filter(d => d.drivePending && d.category).map(d => d.category));
+    const names = [...new Set([...Object.keys(remote.folders), ...keep])].sort((a, b) => a.localeCompare(b, 'de'));
+    const next = names.map(n => old.find(c => c.name === n) || { name: n, kw: '' });
+    const newCat = JSON.stringify(next) !== JSON.stringify(old);
+    if (newCat) { setCats(next); if (!$('#settings').classList.contains('hidden')) renderCatList(); }
     if (added || removed || moved || newCat) await refreshList();
     if (!quiet) toast(added || removed || moved ? `Mit Drive abgeglichen: ${added} neu, ${removed} entfernt, ${moved} verschoben` : 'Alles auf dem Stand von Google Drive');
   })();
@@ -1077,9 +1081,13 @@ $('#sigImage').onclick = async () => {
 function renderCatList() {
   const box = $('#catList'); box.innerHTML = '';
   const cats = getCats();
+  const synced = drive.driveConfigured();
+  // mit Drive: Namen kommen aus den Ordnern, nur Stichwörter sind hier änderbar
+  $('#catReset').classList.toggle('hidden', synced);
+  $('#catHint').textContent = synced ? `Die Kategorien sind die Ordner in Google Drive unter „${drive.driveCfg.root}“. Umbenennen oder löschen bitte dort, die App übernimmt es beim nächsten Abgleich.` : '';
   cats.forEach((c, i) => {
     const row = document.createElement('div'); row.className = 'catrow';
-    row.innerHTML = `<input class="n" value="${esc(c.name)}" placeholder="Name"><input class="k" value="${esc(c.kw)}" placeholder="Stichwörter, mit Komma"><button class="icon-btn" aria-label="Entfernen"><svg class="i"><use href="#i-trash"/></svg></button>`;
+    row.innerHTML = `<input class="n" value="${esc(c.name)}" placeholder="Name"${synced ? ' readonly' : ''}><input class="k" value="${esc(c.kw)}" placeholder="Stichwörter, mit Komma"><button class="icon-btn${synced ? ' hidden' : ''}" aria-label="Entfernen"><svg class="i"><use href="#i-trash"/></svg></button>`;
     const [n, k] = row.querySelectorAll('input');
     n.onchange = () => { const cs = getCats(); cs[i].name = n.value.trim() || cs[i].name; setCats(cs); };
     k.onchange = () => { const cs = getCats(); cs[i].kw = k.value; setCats(cs); };
@@ -1087,7 +1095,15 @@ function renderCatList() {
     box.appendChild(row);
   });
 }
-$('#catAdd').onclick = () => { const cs = getCats(); cs.push({ name: 'Neue Kategorie', kw: '' }); setCats(cs); renderCatList(); };
+$('#catAdd').onclick = async () => {
+  if (!drive.driveConfigured()) { const cs = getCats(); cs.push({ name: 'Neue Kategorie', kw: '' }); setCats(cs); renderCatList(); return; }
+  const name = (prompt('Name der neuen Kategorie (wird als Ordner in Google Drive angelegt):') || '').trim();
+  if (!name) return;
+  if (!drive.hasToken()) { try { await drive.signIn(); } catch (e) { return toast(e.message, 4500); } }
+  try { await drive.ensureFolder(name); } catch (e) { return toast('Ordner konnte nicht angelegt werden: ' + e.message, 5000); }
+  const cs = getCats(); if (!cs.some(c => c.name === name)) { cs.push({ name, kw: '' }); cs.sort((a, b) => a.name.localeCompare(b.name, 'de')); setCats(cs); }
+  renderCatList(); toast(`Ordner „${name}“ in Google Drive angelegt`);
+};
 $('#catReset').onclick = () => { if (confirm('Kategorien auf Standard zurücksetzen?')) { resetCats(); renderCatList(); } };
 function updDrive() {
   const conf = drive.driveConfigured(), tok = drive.hasToken();
