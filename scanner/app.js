@@ -157,9 +157,11 @@ function renderList() {
       hit = `<div class="hit">…${esc(s).replace(new RegExp(q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i'), m => `<mark>${m}</mark>`)}…</div>`;
     }
     const dt = new Date(d.updated).toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
-    el.innerHTML = `<img src="${url}" alt=""><div class="meta"><div class="name">${esc(d.name)}</div><div class="sub">${d.category ? `<span class="tag">${esc(d.category)}</span>` : ''}${d.pages.length} ${d.pages.length === 1 ? 'Seite' : 'Seiten'} · ${dt}${d.drive ? ' · in Drive' : ''}</div>${hit}</div>
+    const pg = d.remote ? 'nur in Drive' : `${d.pages.length} ${d.pages.length === 1 ? 'Seite' : 'Seiten'}`;
+    const img = url ? `<img src="${url}" alt="">` : `<div class="noimg"><svg class="i"><use href="#i-pdf"/></svg></div>`;
+    el.innerHTML = `${img}<div class="meta"><div class="name">${esc(d.name)}</div><div class="sub">${d.category ? `<span class="tag">${esc(d.category)}</span>` : ''}${pg} · ${dt}${d.drive && !d.remote ? ' · in Drive' : ''}</div>${hit}</div>
       <button class="icon-btn" aria-label="Teilen"><svg class="i"><use href="#i-share"/></svg></button>`;
-    el.querySelector('button').onclick = e => { e.stopPropagation(); sharePdf(d.pdf, d.name); };
+    el.querySelector('button').onclick = async e => { e.stopPropagation(); const b = await pdfOf(d); if (b) sharePdf(b, d.name); };
     el.onclick = () => openDoc(d.id);
     let pressT;
     el.addEventListener('contextmenu', e => e.preventDefault());
@@ -171,13 +173,99 @@ function renderList() {
 async function docMenu(d) {
   const v = await menu([{ label: 'Öffnen', value: 'open', icon: 'i-crop' }, { label: 'Teilen', value: 'share', icon: 'i-share' }, { label: 'Löschen', value: 'del', icon: 'i-trash' }]);
   if (v === 'open') openDoc(d.id);
-  if (v === 'share') sharePdf(d.pdf, d.name);
-  if (v === 'del' && confirm(`„${d.name}“ löschen?`)) { await db.deleteDoc(d.id); refreshList(); }
+  if (v === 'share') { const b = await pdfOf(d); if (b) sharePdf(b, d.name); }
+  if (v === 'del') deleteDoc(d);
 }
 $('#q').addEventListener('input', renderList);
 
+// ---------- Abgleich mit Google Drive ----------
+// PDF eines Eintrags; reine Drive-Einträge werden dafür geladen
+async function pdfOf(d) {
+  if (d.pdf) return d.pdf;
+  if (!d.remote) return null;
+  const full = await fetchRemote(d);
+  return full && full.pdf;
+}
+// Drive-Datei laden und als normales (PDF-)Dokument lokal ablegen
+async function fetchRemote(d) {
+  if (!drive.hasToken()) {
+    try { await drive.signIn(); } catch (e) { toast('Für Dokumente aus Drive bitte bei Google anmelden: ' + e.message, 4500); return null; }
+  }
+  busy('Wird aus Google Drive geladen…'); await nextFrame();
+  try {
+    const blob = await drive.download(d.drive.id);
+    const f = new File([blob], d.name, { type: 'application/pdf' });
+    const pages = await loadPdfPages(f, (i, n) => busy(`PDF wird geöffnet (Seite ${i}/${n})…`, i / n));
+    const tc = await loadImage(pages[0].view, 240);
+    const rec = { ...d, remote: false, kind: 'pdf', original: f, srcName: d.name, pdf: blob,
+      pages: pages.map((p, i) => ({ ...p, id: uid(), idx: i, marks: [] })),
+      text: pages.map(p => (p.ocr ? p.ocr.text : '')).join('\n'), thumb: await canvasToBlob(tc, 'image/jpeg', 0.8),
+      fields: { date: (d.name.match(/^(\d{4})(\d{2})(\d{2})_/) || []).slice(1).join('-'), title: d.name.replace(/^\d{8}_|(_\d+_\d{2})?\.pdf$/gi, ''), amount: '' } };
+    await db.putDoc(rec);
+    busy(false);
+    return rec;
+  } catch (e) {
+    busy(false); toast('Laden aus Drive fehlgeschlagen: ' + e.message, 5000); return null;
+  }
+}
+async function deleteDoc(d) {
+  const inDrive = d.drive && d.drive.id;
+  if (!confirm(`„${d.name}“ löschen?${inDrive ? ' Die Datei wird auch in Google Drive in den Papierkorb gelegt.' : ''}`)) return;
+  if (inDrive) {
+    if (!drive.hasToken()) { try { await drive.signIn(); } catch (e) { toast('Bitte bei Google anmelden, damit die Datei auch in Drive gelöscht wird.', 4500); return; } }
+    try { await drive.trash(d.drive.id); }
+    catch (e) {
+      // fremde Datei (nicht von der App hochgeladen): darf die App nicht löschen, wird nur ausgeblendet
+      if (!/403|404/.test(e.message)) { toast('Löschen in Drive fehlgeschlagen: ' + e.message, 5000); return; }
+      if (/403/.test(e.message)) { const h = store.get('hiddenDrive', []); h.push(d.drive.id); store.set('hiddenDrive', h); toast('In Drive bleibt die Datei erhalten (nicht von der App angelegt), in der App ist sie ausgeblendet.', 5000); }
+    }
+  }
+  await db.deleteDoc(d.id); refreshList();
+}
+let syncing = null;
+// Liste an Drive angleichen: verschobene/gelöschte Dateien raus, neue rein, Kategorie = Ordner
+async function syncDrive({ quiet = true } = {}) {
+  if (syncing || !drive.driveConfigured() || !drive.hasToken()) return;
+  syncing = (async () => {
+    let remote;
+    try { remote = await drive.listAll(); } catch (e) { if (!quiet) toast('Abgleich fehlgeschlagen: ' + e.message, 4500); return; }
+    const byId = new Map(remote.files.map(f => [f.id, f]));
+    const hidden = new Set(store.get('hiddenDrive', []));
+    const local = await db.allDocs();
+    const known = new Set();
+    let added = 0, removed = 0, moved = 0;
+    for (const d of local) {
+      const id = d.drive && d.drive.id;
+      if (!id || d.drivePending) continue; // noch nicht hochgeladen: nicht anfassen
+      known.add(id);
+      const f = byId.get(id);
+      if (!f || hidden.has(id)) { await db.deleteDoc(d.id); removed++; continue; }
+      const ch = {};
+      if (f.category !== (d.category || '')) { ch.category = f.category; moved++; }
+      if (f.name !== d.name) ch.name = f.name;
+      if (f.folder !== d.drive.folder) ch.drive = { ...d.drive, folder: f.folder };
+      if (Object.keys(ch).length) await db.putDoc({ ...d, ...ch });
+    }
+    for (const f of remote.files) {
+      if (known.has(f.id) || hidden.has(f.id)) continue;
+      await db.putDoc({ id: 'drv_' + f.id, remote: true, kind: 'pdf', name: f.name, category: f.category, created: f.modified, updated: f.modified,
+        drive: { id: f.id, folder: f.folder }, drivePending: false, pages: [], text: '' });
+      added++;
+    }
+    // Kategorie-Ordner aus Drive als Kategorien übernehmen
+    const cats = getCats(); let newCat = false;
+    for (const n of Object.keys(remote.folders)) if (!cats.some(c => c.name === n)) { cats.splice(Math.max(0, cats.length - 1), 0, { name: n, kw: '' }); newCat = true; }
+    if (newCat) setCats(cats);
+    if (added || removed || moved || newCat) await refreshList();
+    if (!quiet) toast(added || removed || moved ? `Mit Drive abgeglichen: ${added} neu, ${removed} entfernt, ${moved} verschoben` : 'Alles auf dem Stand von Google Drive');
+  })();
+  try { await syncing; } finally { syncing = null; }
+}
+
 async function openDoc(id) {
-  const d = await db.getDoc(id);
+  let d = await db.getDoc(id);
+  if (!d) return;
+  if (d.remote) d = await fetchRemote(d);
   if (!d) return;
   doc = { ...d, isNew: false };
   doc.pages = d.pages.map(p => ({ ...p }));
@@ -1032,7 +1120,13 @@ $('#btnImport').onclick = () => { doc = null; addFromImport(); };
 $('#btnPdf').onclick = pdfMenu;
 $('#syncBanner').onclick = syncPending;
 drive.preload();
-refreshList();
+refreshList().then(() => syncDrive());
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#home').offsetParent !== null) syncDrive(); });
+$('#btnSync').onclick = async () => {
+  if (!drive.driveConfigured()) return toast('Google Drive ist in den Einstellungen nicht eingerichtet');
+  if (!drive.hasToken()) { try { await drive.signIn(); } catch (e) { return toast(e.message, 4500); } }
+  busy('Abgleich mit Google Drive…'); try { await syncDrive({ quiet: false }); } finally { busy(false); }
+};
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 window.addEventListener('beforeunload', e => { if (dirty) { e.preventDefault(); e.returnValue = ''; } });
 // für Tests
