@@ -1,6 +1,8 @@
-// Google Drive: Anmeldung über Google (nur Zugriff auf Dateien, die diese App selbst anlegt) und Upload je Kategorie.
+// Google Drive: Anmeldung über Google, Upload je Kategorie und Abgleich mit dem Ordner Scanner/<Kategorie>.
+// Schreiben nur in eigene Dateien (drive.file), Lesen aller Dateien (drive.readonly) für den Abgleich.
 const GSI = 'https://accounts.google.com/gsi/client';
-const SCOPE = 'https://www.googleapis.com/auth/drive.file';
+const SCOPE = 'https://www.googleapis.com/auth/drive.file https://www.googleapis.com/auth/drive.readonly';
+const READ = 'https://www.googleapis.com/auth/drive.readonly';
 const LS = k => 'sc_drive_' + k;
 const get = (k, d) => { try { const v = localStorage.getItem(LS(k)); return v == null ? d : JSON.parse(v); } catch { return d; } };
 const set = (k, v) => { try { localStorage.setItem(LS(k), JSON.stringify(v)); } catch {} };
@@ -15,7 +17,8 @@ export const driveCfg = {
 };
 
 export const driveConfigured = () => !!driveCfg.clientId;
-export const hasToken = () => { const t = get('token', null); return !!(t && t.exp > Date.now() + 60000); };
+export const hasToken = () => { const t = get('token', null); return !!(t && t.exp > Date.now() + 60000 && t.sc && t.sc.includes(READ)); };
+export const lastSync = () => get('lastSync', 0);
 export function signOut() {
   const t = get('token', null);
   set('token', null); set('folders', {});
@@ -41,12 +44,13 @@ export function signIn() {
       client_id: driveCfg.clientId, scope: SCOPE,
       callback: r => {
         if (r.error) return rej(new Error(r.error_description || r.error));
-        set('token', { v: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000 });
+        set('token', { v: r.access_token, exp: Date.now() + (r.expires_in || 3600) * 1000, sc: r.scope || '' });
+        if (!(r.scope || '').includes(READ)) return rej(new Error('Bitte bei Google auch den Lesezugriff erlauben (für den Abgleich).'));
         res();
       },
       error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'Anmeldung abgebrochen' : 'Anmeldung fehlgeschlagen')),
     });
-    c.requestAccessToken({ prompt: '' });
+    c.requestAccessToken({ prompt: '', include_granted_scopes: true });
   });
 }
 
@@ -101,4 +105,48 @@ export async function upload(pdf, name, category, prev) {
     if (prev && prev.id && /404/.test(e.message)) return upload(pdf, name, category, null); // in Drive gelöscht -> neu
     throw e;
   }
+}
+
+const FIELDS = 'nextPageToken,files(id,name,mimeType,parents,modifiedTime,size,ownedByMe)';
+async function listQ(q) {
+  const out = []; let page = '';
+  do {
+    const r = await api(`https://www.googleapis.com/drive/v3/files?pageSize=1000&fields=${encodeURIComponent(FIELDS)}&q=${encodeURIComponent(q)}${page ? '&pageToken=' + page : ''}`);
+    out.push(...(r.files || [])); page = r.nextPageToken || '';
+  } while (page);
+  return out;
+}
+// Alle PDFs in Scanner/ und Scanner/<Kategorie>/ (eine Ebene). Ergebnis: { files:[{id,name,folder,category,modified,size}], folders:{name:id} }
+export async function listAll() {
+  const roots = await listQ(`name='${driveCfg.root.replace(/'/g, "\\'")}' and mimeType='application/vnd.google-apps.folder' and trashed=false and 'root' in parents`);
+  if (!roots.length) return { files: [], folders: {} };
+  const root = roots[0].id;
+  const cache = get('folders', {}); cache['root/' + driveCfg.root] = root;
+  const subs = await listQ(`'${root}' in parents and mimeType='application/vnd.google-apps.folder' and trashed=false`);
+  const folders = {}; const names = { [root]: '' };
+  for (const f of subs) { folders[f.name] = f.id; names[f.id] = f.name; cache[root + '/' + f.name] = f.id; }
+  set('folders', cache);
+  const ids = Object.keys(names);
+  const files = [];
+  for (let i = 0; i < ids.length; i += 40) {
+    const part = ids.slice(i, i + 40).map(id => `'${id}' in parents`).join(' or ');
+    for (const f of await listQ(`(${part}) and mimeType='application/pdf' and trashed=false`)) {
+      const folder = (f.parents || []).find(p => p in names);
+      files.push({ id: f.id, name: f.name, folder, category: names[folder] || '', modified: Date.parse(f.modifiedTime) || Date.now(), size: +f.size || 0 });
+    }
+  }
+  set('lastSync', Date.now());
+  return { files, folders };
+}
+export async function download(id) {
+  const t = get('token', null);
+  if (!t) throw new Error('Nicht bei Google angemeldet');
+  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + t.v } });
+  if (r.status === 401) { set('token', null); throw new Error('Google-Anmeldung abgelaufen'); }
+  if (!r.ok) throw new Error('Google Drive: ' + r.status);
+  return r.blob();
+}
+// eigene Uploads in den Papierkorb (Drive behält sie 30 Tage)
+export async function trash(id) {
+  return api(`https://www.googleapis.com/drive/v3/files/${id}?fields=id`, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ trashed: true }) });
 }

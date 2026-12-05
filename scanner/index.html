@@ -133,6 +133,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .fname { font-family: ui-monospace, Menlo, monospace; font-size: 14px; background: var(--bg); padding: 10px 12px; border-radius: 10px; word-break: break-all; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
 .row .btn { flex: 1; }
+.doc .noimg { width: 52px; height: 68px; border-radius: 8px; background: var(--accent-soft); color: var(--accent); display: flex; align-items: center; justify-content: center; flex: none; }
 #shareActions .btn.primary { flex-basis: 100%; padding: 16px; font-size: 17px; }
 #shareActions .btn { flex-basis: 40%; }
 .small { font-size: 13px; color: var(--muted); }
@@ -186,7 +187,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 
 <!-- Startseite -->
 <section id="home" class="view">
-  <div class="top"><h1>Scanner</h1><button class="icon-btn" id="btnSettings" aria-label="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button></div>
+  <div class="top"><h1>Scanner</h1><button class="icon-btn" id="btnSync" aria-label="Mit Google Drive abgleichen"><svg class="i"><use href="#i-cloud"/></svg></button><button class="icon-btn" id="btnSettings" aria-label="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button></div>
   <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Dokumente und Text durchsuchen" autocomplete="off"></div>
   <button id="syncBanner" class="hidden"></button>
   <div class="catbar" id="catbar"></div>
