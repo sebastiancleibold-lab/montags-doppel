@@ -21,6 +21,7 @@ const cfg = {
   get prefer() { return store.get('prefer', ''); },
   get autoDate() { return store.get('autoDate', true); },
   get filter() { return store.get('filter3', 'gray'); },
+  get cam() { return store.get('cam', 'app'); },
 };
 
 // ---------- kleine UI-Helfer ----------
@@ -188,7 +189,7 @@ async function openDoc(id) {
 // ---------- Aufnehmen / Importieren ----------
 async function addFromCamera() {
   // eigene Kamera in der App: kein „Foto benutzen“-Schritt von iOS
-  if (navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
+  if (cfg.cam === 'app' && navigator.mediaDevices && navigator.mediaDevices.getUserMedia) {
     const r = await cameraUI();
     if (r && r.canvas) return addFiles([r.canvas], false);
     if (r && r.files) { if (r.files.length) await addFiles(r.files, false); else back(); return; }
@@ -197,6 +198,19 @@ async function addFromCamera() {
   const files = await pickFiles($('#inCam'));
   if (files.length) await addFiles(files, false);
   function back() { if (doc && doc.pages.length) openEdit(); else { doc = null; show('home'); } }
+}
+
+// Kamera-Stream eine Weile offen halten: iOS fragt sonst bei jedem neuen Zugriff erneut nach der Erlaubnis
+let camStream = null, camIdle = null;
+function camLive() { return camStream && camStream.getVideoTracks().some(t => t.readyState === 'live'); }
+function stopCam() { clearTimeout(camIdle); camIdle = null; if (camStream) camStream.getTracks().forEach(t => t.stop()); camStream = null; }
+function parkCam() { clearTimeout(camIdle); camIdle = setTimeout(stopCam, 3 * 60 * 1000); }
+document.addEventListener('visibilitychange', () => { if (document.hidden) stopCam(); });
+function getCam() {
+  clearTimeout(camIdle);
+  if (camLive()) return Promise.resolve(camStream);
+  return navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } } })
+    .then(s => (camStream = s));
 }
 
 // Live-Kamera mit Blatterkennung; liefert { canvas } oder { files } (Fotos/Systemkamera) oder null
@@ -210,13 +224,13 @@ function cameraUI() {
     const finish = v => {
       if (done) return; done = true;
       clearInterval(timer);
-      if (stream) stream.getTracks().forEach(t => t.stop());
-      video.srcObject = null; svg.innerHTML = '';
+      video.pause(); video.srcObject = null; svg.innerHTML = '';
+      if (stream) parkCam();
       resolve(v);
     };
-    navigator.mediaDevices.getUserMedia({ audio: false, video: { facingMode: { ideal: 'environment' }, width: { ideal: 4096 }, height: { ideal: 3072 } } })
+    getCam()
       .then(async s => {
-        if (done) { s.getTracks().forEach(t => t.stop()); return; }
+        if (done) { parkCam(); return; }
         stream = s; video.srcObject = s;
         await video.play().catch(() => {});
         $('#camShutter').disabled = false;
@@ -774,6 +788,8 @@ async function openSave() {
   $('#fCat').innerHTML = [...new Set([...cats, cat].filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('');
   $('#fCat').value = cat;
   $('#shareLbl').textContent = doc.kind === 'pdf' ? 'Teilen (z. B. per Mail zurück)' : 'Teilen / In Dateien sichern';
+  // bei unterschriebenen PDFs ist Zurückschicken der nächste Schritt, sonst der nächste Scan
+  $('#btnShare').classList.toggle('primary', doc.kind === 'pdf'); $('#btnNext').classList.toggle('primary', doc.kind !== 'pdf');
   show('save');
   $('#fDate').value = doc.fields.date || todayIso();
   $('#fTitle').value = doc.fields.title || '';
@@ -920,6 +936,7 @@ function downloadPdf(blob, name) {
 $('#btnShare').onclick = () => lastPdf && sharePdf(lastPdf.blob, lastPdf.name);
 $('#btnDownload').onclick = () => lastPdf && downloadPdf(lastPdf.blob, lastPdf.name);
 $('#btnHome').onclick = () => { doc = null; show('home'); refreshList(); };
+$('#btnNext').onclick = () => { doc = null; refreshList(); addFromCamera(); };
 
 // ---------- Einstellungen ----------
 function openSettings() {
@@ -933,6 +950,7 @@ function openSettings() {
   $('#setClientId').value = drive.driveCfg.clientId; $('#setRoot').value = drive.driveCfg.root; $('#setAuto').checked = drive.driveCfg.auto;
   updDrive();
   const sel = $('#setFilter'); sel.innerHTML = FILTERS.map(f => `<option value="${f.id}">${f.name}</option>`).join(''); sel.value = cfg.filter;
+  $('#setCam').value = cfg.cam;
   if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => {
     $('#storageInfo').textContent = `Alle Dokumente bleiben auf diesem Gerät (${(e.usage / 1048576).toFixed(1)} MB belegt).`;
   }).catch(() => {});
@@ -943,6 +961,7 @@ $('#setCity').oninput = e => store.set('city', e.target.value.trim());
 $('#setPrefer').oninput = e => store.set('prefer', e.target.value.trim());
 $('#setAutoDate').onchange = e => store.set('autoDate', e.target.checked);
 $('#setFilter').onchange = e => store.set('filter3', e.target.value);
+$('#setCam').onchange = e => { store.set('cam', e.target.value); if (e.target.value !== 'app') stopCam(); };
 $('#sigDraw').onclick = async () => { await drawSignature(); openSettings(); };
 $('#sigPhoto').onclick = async () => { await photoSignature(); openSettings(); };
 $('#sigImage').onclick = async () => {

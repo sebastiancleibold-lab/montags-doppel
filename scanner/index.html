@@ -133,6 +133,8 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .fname { font-family: ui-monospace, Menlo, monospace; font-size: 14px; background: var(--bg); padding: 10px 12px; border-radius: 10px; word-break: break-all; }
 .row { display: flex; gap: 10px; flex-wrap: wrap; }
 .row .btn { flex: 1; }
+#shareActions .btn.primary { flex-basis: 100%; padding: 16px; font-size: 17px; }
+#shareActions .btn { flex-basis: 40%; }
 .small { font-size: 13px; color: var(--muted); }
 .sigprev { height: 110px; border-radius: 10px; border: 1px dashed var(--line); display: grid; place-items: center; margin-bottom: 10px; background: #fff; }
 .sigprev img { max-height: 90px; max-width: 90%; }
@@ -261,7 +263,8 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
       <button class="btn primary" id="btnSave">Speichern</button>
     </div>
     <div class="row hidden" id="shareActions" style="margin-top:4px">
-      <button class="btn primary" id="btnShare"><svg class="i"><use href="#i-share"/></svg><span id="shareLbl">Teilen / In Dateien sichern</span></button>
+      <button class="btn primary" id="btnNext"><svg class="i"><use href="#i-cam"/></svg>Neuer Scan</button>
+      <button class="btn" id="btnShare"><svg class="i"><use href="#i-share"/></svg><span id="shareLbl">Teilen / In Dateien sichern</span></button>
       <button class="btn hidden" id="btnDrive"><svg class="i"><use href="#i-cloud"/></svg>In Google Drive hochladen</button>
       <button class="btn" id="btnDownload">Herunterladen</button>
       <button class="btn" id="btnHome">Zur Übersicht</button>
@@ -307,6 +310,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
     <div class="card">
       <h2>Scannen</h2>
       <label class="field"><span>Standard-Filter</span><select id="setFilter"></select></label>
+      <label class="field"><span>Kamera</span><select id="setCam"><option value="app">In der App (fragt einmal pro App-Start nach Kamerazugriff)</option><option value="system">iPhone-Kamera (keine Rückfrage, dafür „Foto benutzen“)</option></select></label>
     </div>
     <p class="small" style="text-align:center" id="storageInfo">Alle Dokumente bleiben auf diesem Gerät.</p>
   </div>
