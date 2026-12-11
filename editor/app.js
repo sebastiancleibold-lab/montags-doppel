@@ -293,7 +293,7 @@ stage.addEventListener('pointermove', e => {
     // Über die Tab-Leiste gezogen? -> Ebene in anderes Dokument ziehen
     if (e.clientY < $('#tabs').getBoundingClientRect().bottom) {
       restore(d.hist.pop()); drag = null; snapLines = [];
-      const src = activeLayer(); startGhost(e, layerBitmap(src), src.w, src.h, src.name, src.opacity); return;
+      const src = activeLayer(); startGhost(e, layerBitmap(src), src.w, src.h, src.name, src.opacity, { x: src.x, y: src.y, rot: src.rot }); return;
     }
     let nx = m.x - drag.ox, ny = m.y - drag.oy; snapLines = [];
     if (snapEnabled(e)) {
@@ -421,9 +421,9 @@ function paste() { const c = state.clip; if (!c || !doc()) return toast('Zwische
 
 // ---------- Ziehen zwischen Dokumenten (Geist) ----------
 const ghost = $('#ghost'); let gDrag = null;
-function startGhostFromSelection(e) { const p = page(); startGhost(e, selectionBitmap(), p.sel.w, p.sel.h, 'Ausschnitt', 1); }
-function startGhost(e, img, w, h, name, opacity) {
-  gDrag = { img, w, h, name, opacity, srcDoc: doc().id, hotTab: null, timer: 0, moved: false };
+function startGhostFromSelection(e) { const p = page(); startGhost(e, selectionBitmap(), p.sel.w, p.sel.h, 'Ausschnitt', 1, { x: p.sel.x, y: p.sel.y, rot: 0 }); }
+function startGhost(e, img, w, h, name, opacity, pos) {
+  gDrag = { img, w, h, name, opacity, pos, srcDoc: doc().id, hotTab: null, timer: 0, moved: false };
   const z = doc().zoom, maxSide = 180; let gw = w * z, gh = h * z; const f = Math.min(1, maxSide / Math.max(gw, gh)); gw *= f; gh *= f; gDrag.f = f;
   ghost.width = Math.round(gw * dpr); ghost.height = Math.round(gh * dpr); ghost.style.width = gw + 'px'; ghost.style.height = gh + 'px';
   const g = ghost.getContext('2d'); g.clearRect(0, 0, ghost.width, ghost.height); g.globalAlpha = opacity; g.drawImage(img, 0, 0, ghost.width, ghost.height);
@@ -445,12 +445,22 @@ function dropGhost(e) {
   document.querySelectorAll('.tab.hot').forEach(t => t.classList.remove('hot'));
   const g = gDrag; gDrag = null;
   const r = stage.getBoundingClientRect();
-  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { toast('Abgebrochen'); return; }
-  const m = screenToMm(e.clientX - r.left, e.clientY - r.top);
-  const off = 14 / doc().zoom; let x = m.x + off, y = m.y + off;
+  // Direkt auf einem Tab losgelassen: dorthin wechseln und an gleicher Stelle wie im Quelldokument einsetzen
+  const el = document.elementFromPoint(e.clientX, e.clientY), tab = el && el.closest('.tab');
+  let x, y;
+  if (tab) {
+    const i = state.docs.findIndex(d => d.id === +tab.dataset.id); if (i < 0) return;
+    if (i !== state.cur) switchDoc(i);
+    const p = page(); x = g.pos ? clamp(g.pos.x, -g.w / 2, p.w - g.w / 2) : (p.w - g.w) / 2; y = g.pos ? clamp(g.pos.y, -g.h / 2, p.h - g.h / 2) : (p.h - g.h) / 2;
+  } else {
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { toast('Abgebrochen'); return; }
+    const m = screenToMm(e.clientX - r.left, e.clientY - r.top);
+    const off = 14 / doc().zoom; x = m.x + off; y = m.y + off;
+  }
   const p = page(); p.sel = null; updateSelbar();
   const L = addImageLayer(g.img, g.w, g.h, g.name, x, y, g.opacity);
-  if (snapEnabled(e)) { const b = aabb(L), tg = snapTargets(L), tol = SNAP_PX * 1.5 / doc().zoom; const sx = bestSnap([b.x0, b.x1], tg.vx, state.grid && state.gridMm, tol), sy = bestSnap([b.y0, b.y1], tg.hy, state.grid && state.gridMm, tol); if (sx) L.x += sx.d; if (sy) L.y += sy.d; }
+  if (g.pos && g.pos.rot) L.rot = g.pos.rot;
+  if (!tab && snapEnabled(e)) { const b = aabb(L), tg = snapTargets(L), tol = SNAP_PX * 1.5 / doc().zoom; const sx = bestSnap([b.x0, b.x1], tg.vx, state.grid && state.gridMm, tol), sy = bestSnap([b.y0, b.y1], tg.hy, state.grid && state.gridMm, tol); if (sx) L.x += sx.d; if (sy) L.y += sy.d; }
   toast(g.srcDoc === doc().id ? 'Als neue Ebene abgelegt' : `In „${doc().name}“ abgelegt – in Originalgröße`); renderAll();
 }
 
@@ -475,7 +485,7 @@ function renderPanel() {
       if (ev.target.closest('button')) return;
       p.active = L.id; renderAll();
       const x0 = ev.clientX, y0 = ev.clientY;
-      const mv = e2 => { if (Math.hypot(e2.clientX - x0, e2.clientY - y0) > 8) { cleanup(); startGhost(e2, layerBitmap(L), L.w, L.h, L.name, L.type === 'bg' ? 1 : L.opacity); } };
+      const mv = e2 => { if (Math.hypot(e2.clientX - x0, e2.clientY - y0) > 8) { cleanup(); startGhost(e2, layerBitmap(L), L.w, L.h, L.name, L.type === 'bg' ? 1 : L.opacity, L.type === 'bg' ? null : { x: L.x, y: L.y, rot: L.rot }); } };
       const cleanup = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', cleanup); };
       window.addEventListener('pointermove', mv); window.addEventListener('pointerup', cleanup);
     });
