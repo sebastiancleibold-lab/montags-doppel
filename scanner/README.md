@@ -13,3 +13,7 @@ Eigener Dokumenten-Scanner als Web-App (PWA), läuft komplett auf dem Handy – 
 - Teilen über das Teilen-Menü (z. B. „In Dateien sichern“, Mail, Google Drive).
 
 Bibliotheken liegen in `vendor/` (tesseract.js 5, tesseract.js-core, deu.traineddata, pdf-lib, pdf.js 3.11 legacy), damit nichts von fremden Servern geladen wird.
+
+## Lokale KI-Benennung (Test)
+
+Einstellungen → „Lokale KI-Benennung (Test)“. Ein kleines Sprachmodell (Qwen 2.5 über WebLLM, `vendor/webllm/`) läuft per WebGPU im Browser (iPhone ab iOS 26) in `ai-worker.js` und liest aus dem OCR-Text Datum, Aussteller, Inhalt, Sitz (MUC/LPZ) und Bruttobetrag nach dem Schema `YYYYMMDD_Titel_Betrag.pdf`. `ai.js` prüft die Antwort gegen den Text (Datum und Betrag müssen dort vorkommen) und fällt sonst auf die Regel-Erkennung in `ocr.js` zurück. Gelernte Titel je Absender haben Vorrang. Fremdwährung wird zum EZB-Kurs des Belegdatums umgerechnet (frankfurter.app). Das Modell wird einmalig von Hugging Face geladen und im Browser-Cache (`webllm/*`) gehalten; „Modell löschen“ gibt den Platz frei. Ausschalten = bisheriges Verhalten.

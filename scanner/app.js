@@ -1,4 +1,5 @@
 import { MAX_SIDE, loadImage, detectQuad, warp, rotate, applyFilter, canvasToBlob, makeCanvas, extractSignature, alphaToSignature, FILTERS, orderQuad } from './imgproc.js';
+import { aiFields, aiSupport, loadModel, isCached, isLoaded, deleteModels, niceError, MODELS } from './ai.js';
 import { recognize, analyse, learnTitle, buildName, todayIso, findSignatureSpots, placeSignature, boxFor } from './ocr.js';
 import { buildPdf } from './pdf.js';
 import * as db from './db.js';
@@ -22,6 +23,8 @@ const cfg = {
   get autoDate() { return store.get('autoDate', true); },
   get filter() { return store.get('filter3', 'gray'); },
   get cam() { return store.get('cam', 'app'); },
+  get ai() { return store.get('ai', false); },              // lokale KI-Benennung (Test)
+  get aiModel() { return store.get('aiModel', 'standard'); },
 };
 
 // ---------- kleine UI-Helfer ----------
@@ -893,10 +896,50 @@ async function openSave() {
   $('#saveActions').classList.remove('hidden');
   $('#shareActions').classList.add('hidden');
   lastPdf = null;
+  if (doc.aiInfo) $('#fInfo').textContent = doc.aiInfo;
+  if (cfg.ai && !doc.aiState) runAi(doc);
+}
+
+// ---------- Lokale KI (Test) ----------
+async function runAi(d) {
+  d.aiState = 'run'; d.touched = d.touched || {};
+  const info = t => { d.aiInfo = t; if (doc === d && !$('#save').classList.contains('hidden')) $('#fInfo').textContent = t; };
+  info('Lokale KI liest den Beleg …');
+  const t0 = Date.now();
+  try {
+    const heur = { ...d.fields, meta: d.meta };
+    const r = await aiFields(d.pages.map(p => p.ocr || { text: '', lines: [] }), heur, cfg.aiModel,
+      p => info(`KI-Modell wird geladen … ${Math.round((p || 0) * 100)} %`), () => info('Lokale KI liest den Beleg …'));
+    if (d.aiState !== 'run') return;
+    d.aiState = 'done';
+    for (const k of ['date', 'title', 'amount']) if (!d.touched[k] && r[k]) d.fields[k] = r[k];
+    if (d.meta && !d.touched.title) d.meta = { ...d.meta, title: d.fields.title };
+    const secs = Math.round((Date.now() - t0) / 1000);
+    const msg = (r.used.length ? `Lokale KI hat ${r.used.join(', ')} angepasst` : 'Lokale KI bestätigt die Erkennung') + ` (${secs} s). Bitte kurz prüfen.` + (r.fxNote ? ' ' + r.fxNote + '.' : '');
+    if (doc === d && !$('#save').classList.contains('hidden')) {
+      if (!d.touched.date && d.fields.date) $('#fDate').value = d.fields.date;
+      if (!d.touched.title) $('#fTitle').value = d.fields.title || '';
+      if (!d.touched.amount) $('#fAmount').value = d.fields.amount || '';
+      if (!d.touched.cat && !d.category) {
+        const allText = d.pages.map(p => p.ocr ? p.ocr.text : '').join('\n');
+        d.suggestedCat = suggestCategory(allText, d.fields.title);
+        if ([...$('#fCat').options].every(o => o.value !== d.suggestedCat)) $('#fCat').insertAdjacentHTML('beforeend', `<option>${esc(d.suggestedCat)}</option>`);
+        $('#fCat').value = d.suggestedCat;
+      }
+      updName();
+    }
+    info(msg);
+  } catch (e) {
+    if (d.aiState !== 'run') return;
+    d.aiState = 'fail';
+    info(`Lokale KI nicht verfügbar (${String(e.message).replace(/\.$/, '')}). Vorschlag aus der normalen Erkennung, bitte kurz prüfen.`);
+  }
 }
 function readFields() { return { date: $('#fDate').value, title: $('#fTitle').value, amount: $('#fAmount').value }; }
 function updName() { $('#fName').textContent = buildName(readFields()); }
-for (const id of ['#fDate', '#fTitle', '#fAmount', '#fCat']) $(id).addEventListener('input', () => { updName(); $('#saveActions').classList.remove('hidden'); $('#shareActions').classList.add('hidden'); });
+const TOUCH = { '#fDate': 'date', '#fTitle': 'title', '#fAmount': 'amount', '#fCat': 'cat' };
+for (const id of ['#fDate', '#fTitle', '#fAmount', '#fCat']) $(id).addEventListener('input', () => {
+  if (doc) (doc.touched = doc.touched || {})[TOUCH[id]] = true; updName(); $('#saveActions').classList.remove('hidden'); $('#shareActions').classList.add('hidden'); });
 $('#saveBack').onclick = () => { doc.fields = readFields(); openEdit(); };
 
 async function finalJpeg(p) {
@@ -925,6 +968,7 @@ function startSignInIfNeeded() {
 }
 $('#btnSave').onclick = async () => {
   const signInP = wantDrive() ? startSignInIfNeeded() : null;
+  if (doc.aiState === 'run') doc.aiState = 'cancel'; // spätes KI-Ergebnis nicht mehr übernehmen
   const fields = readFields();
   let name = buildName(fields);
   // doppelte Namen vermeiden
@@ -1043,6 +1087,10 @@ function openSettings() {
   updDrive();
   const sel = $('#setFilter'); sel.innerHTML = FILTERS.map(f => `<option value="${f.id}">${f.name}</option>`).join(''); sel.value = cfg.filter;
   $('#setCam').value = cfg.cam;
+  $('#setAi').checked = cfg.ai;
+  $('#setAiModel').innerHTML = Object.entries(MODELS).map(([k, m]) => `<option value="${k}">${m.name}</option>`).join('');
+  $('#setAiModel').value = cfg.aiModel;
+  updAi();
   if (navigator.storage && navigator.storage.estimate) navigator.storage.estimate().then(e => {
     $('#storageInfo').textContent = `Alle Dokumente bleiben auf diesem Gerät (${(e.usage / 1048576).toFixed(1)} MB belegt).`;
   }).catch(() => {});
@@ -1054,6 +1102,39 @@ $('#setPrefer').oninput = e => store.set('prefer', e.target.value.trim());
 $('#setAutoDate').onchange = e => store.set('autoDate', e.target.checked);
 $('#setFilter').onchange = e => store.set('filter3', e.target.value);
 $('#setCam').onchange = e => { store.set('cam', e.target.value); if (e.target.value !== 'app') stopCam(); };
+async function updAi() {
+  $('#aiBox').classList.toggle('hidden', !cfg.ai);
+  if (!cfg.ai) return;
+  const sup = await aiSupport();
+  if (!sup.ok) { $('#aiState').textContent = sup.reason + ' Es bleibt bei der normalen Erkennung.'; return; }
+  const loaded = await isLoaded(cfg.aiModel), cached = loaded || await isCached(cfg.aiModel);
+  $('#aiState').textContent = loaded ? 'Modell ist geladen und bereit.' : cached ? 'Modell ist auf dem Gerät gespeichert und startet beim nächsten Beleg (einige Sekunden).' : 'Modell noch nicht heruntergeladen. Tippe auf „Modell laden“ (am besten im WLAN).';
+}
+$('#setAi').onchange = async e => {
+  store.set('ai', e.target.checked);
+  if (e.target.checked) {
+    const sup = await aiSupport();
+    if (!sup.ok) toast(sup.reason, 4000);
+  }
+  updAi();
+};
+$('#setAiModel').onchange = e => { store.set('aiModel', e.target.value); updAi(); };
+$('#aiLoad').onclick = async () => {
+  const sup = await aiSupport();
+  if (!sup.ok) return toast(sup.reason, 4000);
+  if (navigator.storage && navigator.storage.persist) navigator.storage.persist().catch(() => {});
+  busy('KI-Modell wird geladen …', 0);
+  try {
+    await loadModel(cfg.aiModel, (p, t) => busy('KI-Modell wird geladen …', p || 0));
+    busy(false); toast('KI-Modell ist bereit');
+  } catch (e) { busy(false); toast('Laden fehlgeschlagen: ' + niceError(e).message, 5000); }
+  updAi();
+};
+$('#aiDelete').onclick = async () => {
+  if (!confirm('Heruntergeladene KI-Modelle vom Gerät löschen?')) return;
+  try { await deleteModels(); toast('KI-Modelle gelöscht'); } catch (e) { toast('Löschen fehlgeschlagen: ' + e.message); }
+  updAi();
+};
 $('#sigDraw').onclick = async () => { await drawSignature(); openSettings(); };
 $('#sigPhoto').onclick = async () => { await photoSignature(); openSettings(); };
 $('#sigImage').onclick = async () => {
