@@ -1,0 +1,744 @@
+// Bildwerk – Prototyp eines PDF- und Bild-Editors mit Tabs, Ebenen, Deckkraft, Lineal, Raster und magnetischem Einrasten.
+// Alle Maße intern in Millimetern. Kein Speichern im Prototyp.
+'use strict';
+
+const $ = s => document.querySelector(s);
+const VENDOR = '../scanner/vendor/';
+const MM_PT = 72 / 25.4;
+const IMG_DPI = 300;              // Fotos/Bilder: 300 dpi -> mm
+const PDF_RES = 200 / 25.4;       // PDF-Seiten: 200 dpi Anzeige/Ausschnitt
+const SNAP_PX = 7;                // Fang-Radius in Bildschirm-Pixeln
+
+const state = {
+  docs: [], cur: -1, tool: 'move',
+  rulers: true, grid: true, snap: true, gridMm: 10,
+  clip: null,                     // interne Zwischenablage {img,w,h,name,opacity}
+};
+let uid = 1;
+const doc = () => state.docs[state.cur];
+const page = () => { const d = doc(); return d && d.pages[d.pageIdx]; };
+const activeLayer = () => { const p = page(); return p && p.layers.find(l => l.id === p.active); };
+
+// ---------- Hilfen ----------
+function makeCanvas(w, h) { const c = document.createElement('canvas'); c.width = Math.max(1, Math.round(w)); c.height = Math.max(1, Math.round(h)); return c; }
+function toast(t) { const el = $('#toast'); el.textContent = t; el.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(() => el.classList.remove('show'), 1800); }
+function loadScript(src) { return new Promise((res, rej) => { if (document.querySelector(`script[src="${src}"]`)) return res(); const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = rej; document.head.appendChild(s); }); }
+const fmt = v => (Math.round(v * 10) / 10).toLocaleString('de-DE');
+const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+function newLayer(o) {
+  return Object.assign({ id: uid++, name: 'Ebene', type: 'image', img: null, x: 0, y: 0, w: 10, h: 10, rot: 0, opacity: 1, visible: true, locked: false }, o);
+}
+function newDoc(name, kind, pages) {
+  const d = { id: uid++, name, kind, pages, pageIdx: 0, zoom: 1, panX: 0, panY: 0, guides: { v: [], h: [] }, hist: [], fut: [], fitted: false };
+  for (const p of pages) if (!p.active) p.active = p.layers.length ? p.layers[p.layers.length - 1].id : null;
+  return d;
+}
+function addDoc(d) { state.docs.push(d); state.cur = state.docs.length - 1; fitView(); renderAll(); }
+
+// ---------- Verlauf ----------
+function snap() { const p = page(); return { pageIdx: doc().pageIdx, layers: p.layers.map(l => ({ ...l })), active: p.active, guides: { v: [...doc().guides.v], h: [...doc().guides.h] } }; }
+function commit() { const d = doc(); if (!d) return; d.hist.push(snap()); if (d.hist.length > 80) d.hist.shift(); d.fut = []; }
+function restore(s) { const d = doc(); d.pageIdx = s.pageIdx; const p = page(); p.layers = s.layers.map(l => ({ ...l })); p.active = s.active; d.guides = { v: [...s.guides.v], h: [...s.guides.h] }; }
+function undo() { const d = doc(); if (!d || !d.hist.length) return; d.fut.push(snap()); restore(d.hist.pop()); renderAll(); }
+function redo() { const d = doc(); if (!d || !d.fut.length) return; d.hist.push(snap()); restore(d.fut.pop()); renderAll(); }
+
+// ---------- Geometrie ----------
+function corners(L) {
+  const cx = L.x + L.w / 2, cy = L.y + L.h / 2, a = L.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+  return [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([sx, sy]) => { const x = sx * L.w / 2, y = sy * L.h / 2; return [cx + x * c - y * s, cy + x * s + y * c]; });
+}
+function aabb(L) { const cs = corners(L); const xs = cs.map(p => p[0]), ys = cs.map(p => p[1]); return { x0: Math.min(...xs), y0: Math.min(...ys), x1: Math.max(...xs), y1: Math.max(...ys) }; }
+function toLocal(L, px, py) { const cx = L.x + L.w / 2, cy = L.y + L.h / 2, a = -L.rot * Math.PI / 180, dx = px - cx, dy = py - cy; return [dx * Math.cos(a) - dy * Math.sin(a), dx * Math.sin(a) + dy * Math.cos(a)]; }
+function hitLayer(px, py) {
+  const p = page(); for (let i = p.layers.length - 1; i >= 0; i--) { const L = p.layers[i]; if (!L.visible || L.locked) continue; const [lx, ly] = toLocal(L, px, py); if (Math.abs(lx) <= L.w / 2 && Math.abs(ly) <= L.h / 2) return L; }
+  return null;
+}
+
+// ---------- Zeichnen ----------
+const stage = $('#stage'), sctx = stage.getContext('2d');
+const rTop = $('#rulerTop'), rLeft = $('#rulerLeft');
+let dpr = 1, VW = 0, VH = 0;
+let snapLines = [], marquee = null, hover = null;
+
+function textFont(L) { return `${L.size}px Helvetica, Arial, sans-serif`; }
+function measureText(L) { const c = measureText.c || (measureText.c = makeCanvas(1, 1).getContext('2d')); c.font = textFont({ size: 100 }); const w = c.measureText(L.text || ' ').width / 100 * L.size; L.w = Math.max(w, L.size * 0.4); L.h = L.size * 1.25; }
+
+function drawLayer(ctx, L) {
+  if (!L.visible) return;
+  ctx.save();
+  ctx.globalAlpha = L.opacity;
+  ctx.translate(L.x + L.w / 2, L.y + L.h / 2);
+  ctx.rotate(L.rot * Math.PI / 180);
+  if (L.type === 'text') {
+    ctx.font = textFont(L); ctx.fillStyle = L.color; ctx.textBaseline = 'alphabetic';
+    const sx = L.w / Math.max(0.01, L.tw || L.w);
+    ctx.scale(sx, 1);
+    ctx.fillText(L.text, -L.w / 2 / sx, -L.h / 2 + L.size * 0.95);
+  } else if (L.img) {
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(L.img, -L.w / 2, -L.h / 2, L.w, L.h);
+  }
+  ctx.restore();
+}
+
+function renderStage() {
+  const d = doc(), p = page();
+  sctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  sctx.fillStyle = '#16181c'; sctx.fillRect(0, 0, VW, VH);
+  if (!d) { sctx.fillStyle = '#9aa1ab'; sctx.font = '15px system-ui'; sctx.textAlign = 'center'; sctx.fillText('Kein Dokument offen – „Öffnen“ oder „Neu A4“', VW / 2, VH / 2); return; }
+  if (p.pdfPage && !p.bgReady) ensurePdfBg(d, p);
+  const z = d.zoom;
+  // Seite mit Schatten
+  sctx.save(); sctx.shadowColor = 'rgba(0,0,0,.5)'; sctx.shadowBlur = 16; sctx.fillStyle = '#fff';
+  sctx.fillRect(d.panX, d.panY, p.w * z, p.h * z); sctx.restore();
+  sctx.save();
+  sctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * d.panX, dpr * d.panY);
+  sctx.save(); sctx.beginPath(); sctx.rect(0, 0, p.w, p.h); sctx.clip();
+  for (const L of p.layers) drawLayer(sctx, L);
+  sctx.restore();
+  const px = 1 / z;
+  // Raster
+  if (state.grid) {
+    const g = state.gridMm; sctx.lineWidth = px; sctx.beginPath();
+    for (let x = g; x < p.w; x += g) { sctx.moveTo(x, 0); sctx.lineTo(x, p.h); }
+    for (let y = g; y < p.h; y += g) { sctx.moveTo(0, y); sctx.lineTo(p.w, y); }
+    sctx.strokeStyle = 'rgba(59,139,255,.22)'; sctx.stroke();
+  }
+  // Hilfslinien
+  sctx.lineWidth = px; sctx.strokeStyle = '#22c3e6'; sctx.beginPath();
+  for (const x of d.guides.v) { sctx.moveTo(x, -5000); sctx.lineTo(x, 5000); }
+  for (const y of d.guides.h) { sctx.moveTo(-5000, y); sctx.lineTo(5000, y); }
+  sctx.stroke();
+  // Fanglinien
+  if (snapLines.length) {
+    sctx.strokeStyle = '#ff3b6b'; sctx.lineWidth = 1.5 * px; sctx.setLineDash([4 * px, 3 * px]); sctx.beginPath();
+    for (const s of snapLines) { if (s.v != null) { sctx.moveTo(s.v, -5000); sctx.lineTo(s.v, 5000); } else { sctx.moveTo(-5000, s.h); sctx.lineTo(5000, s.h); } }
+    sctx.stroke(); sctx.setLineDash([]);
+  }
+  // Auswahlrahmen (Ameisen)
+  const m = marquee || p.sel;
+  if (m && m.w && m.h) {
+    sctx.lineWidth = 1.5 * px; sctx.strokeStyle = '#000'; sctx.strokeRect(m.x, m.y, m.w, m.h);
+    sctx.setLineDash([5 * px, 4 * px]); sctx.strokeStyle = '#fff'; sctx.strokeRect(m.x, m.y, m.w, m.h); sctx.setLineDash([]);
+  }
+  sctx.restore();
+  // Griffe der aktiven Ebene (in Bildschirm-Pixeln)
+  const L = activeLayer();
+  if (L && L.type !== 'bg' && state.tool === 'move' && L.visible) {
+    const cs = corners(L).map(([x, y]) => [d.panX + x * z, d.panY + y * z]);
+    sctx.strokeStyle = '#3b8bff'; sctx.lineWidth = 1.5; sctx.beginPath(); cs.forEach((c, i) => i ? sctx.lineTo(...c) : sctx.moveTo(...c)); sctx.closePath(); sctx.stroke();
+    const rh = rotHandle(L);
+    sctx.beginPath(); sctx.moveTo((cs[0][0] + cs[1][0]) / 2, (cs[0][1] + cs[1][1]) / 2); sctx.lineTo(rh[0], rh[1]); sctx.stroke();
+    sctx.fillStyle = '#fff';
+    for (const c of cs) { sctx.fillRect(c[0] - 5, c[1] - 5, 10, 10); sctx.strokeRect(c[0] - 5, c[1] - 5, 10, 10); }
+    sctx.beginPath(); sctx.arc(rh[0], rh[1], 6, 0, 7); sctx.fill(); sctx.stroke();
+  }
+  // Maß-Anzeige beim Ziehen
+  if (drag && (drag.kind === 'move' || drag.kind === 'scale') && L) {
+    const b = aabb(L); const t = drag.kind === 'move' ? `X ${fmt(b.x0)}  Y ${fmt(b.y0)} mm` : `${fmt(L.w)} × ${fmt(L.h)} mm`;
+    sctx.font = '12px system-ui'; const tw = sctx.measureText(t).width + 12;
+    const x = d.panX + b.x1 * z + 10, y = d.panY + b.y1 * z + 10;
+    sctx.fillStyle = 'rgba(0,0,0,.8)'; sctx.fillRect(x, y, tw, 20); sctx.fillStyle = '#fff'; sctx.fillText(t, x + 6, y + 14);
+  }
+}
+
+function renderRulers() {
+  const d = doc(); if (!state.rulers || !d) return;
+  const z = d.zoom;
+  const steps = [1, 2, 5, 10, 20, 50, 100, 200];
+  const minor = steps.find(s => s * z >= 6) || 200;
+  const major = steps.find(s => s * z >= 60 && s % minor === 0 && s >= minor * 5) || steps.find(s => s * z >= 60) || 200;
+  for (const [cv, horiz] of [[rTop, true], [rLeft, false]]) {
+    const w = cv.clientWidth, h = cv.clientHeight; if (!w || !h) continue;
+    if (cv.width !== Math.round(w * dpr) || cv.height !== Math.round(h * dpr)) { cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr); }
+    const g = cv.getContext('2d'); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.fillStyle = '#2a2d33'; g.fillRect(0, 0, w, h);
+    const len = horiz ? w : h, off = horiz ? d.panX : d.panY, th = horiz ? h : w;
+    const p = page(); const pl = horiz ? p.w : p.h;
+    g.fillStyle = 'rgba(59,139,255,.18)'; horiz ? g.fillRect(off, 0, pl * z, h) : g.fillRect(0, off, w, pl * z);
+    g.strokeStyle = '#7d848e'; g.fillStyle = '#b8bec6'; g.lineWidth = 1; g.font = '9.5px system-ui'; g.beginPath();
+    const start = Math.floor(-off / z / minor) * minor, end = (len - off) / z;
+    for (let mm = start; mm <= end; mm += minor) {
+      const pos = Math.round(off + mm * z) + .5; const isMaj = mm % major === 0; const tl = isMaj ? th : (mm % (minor * 5) === 0 ? th * .5 : th * .28);
+      if (horiz) { g.moveTo(pos, th); g.lineTo(pos, th - tl); } else { g.moveTo(th, pos); g.lineTo(th - tl, pos); }
+      if (isMaj) {
+        if (horiz) g.fillText(String(mm), pos + 3, 10);
+        else { g.save(); g.translate(10, pos + 3); g.rotate(-Math.PI / 2); g.textAlign = 'right'; g.fillText(String(mm), 0, 0); g.restore(); }
+      }
+    }
+    g.stroke();
+    if (hover) { g.strokeStyle = '#ff3b6b'; g.beginPath(); const pos = Math.round(off + (horiz ? hover.x : hover.y) * z) + .5; if (horiz) { g.moveTo(pos, 0); g.lineTo(pos, h); } else { g.moveTo(0, pos); g.lineTo(w, pos); } g.stroke(); }
+  }
+}
+
+let raf = 0;
+function redraw() { if (raf) return; raf = requestAnimationFrame(() => { raf = 0; renderStage(); renderRulers(); }); }
+
+function resize() {
+  dpr = window.devicePixelRatio || 1;
+  VW = stage.clientWidth; VH = stage.clientHeight;
+  stage.width = Math.round(VW * dpr); stage.height = Math.round(VH * dpr);
+  const d = doc(); if (d && !d.fitted) fitView();
+  redraw();
+}
+
+function fitView() {
+  const d = doc(); if (!d || !VW) return; const p = page();
+  const pad = VW < 500 ? 16 : 40;
+  d.zoom = Math.min((VW - pad * 2) / p.w, (VH - pad * 2) / p.h);
+  d.panX = (VW - p.w * d.zoom) / 2; d.panY = (VH - p.h * d.zoom) / 2; d.fitted = true;
+  updateStatus(); redraw();
+}
+function zoomAt(f, sx, sy) {
+  const d = doc(); if (!d) return; const nz = clamp(d.zoom * f, 0.2, 60);
+  d.panX = sx - (sx - d.panX) * nz / d.zoom; d.panY = sy - (sy - d.panY) * nz / d.zoom; d.zoom = nz; updateStatus(); redraw();
+}
+function screenToMm(sx, sy) { const d = doc(); return { x: (sx - d.panX) / d.zoom, y: (sy - d.panY) / d.zoom }; }
+function stagePt(e) { const r = stage.getBoundingClientRect(); return { sx: e.clientX - r.left, sy: e.clientY - r.top }; }
+function rotHandle(L) { const d = doc(), z = d.zoom; const cs = corners(L); const mx = (cs[0][0] + cs[1][0]) / 2, my = (cs[0][1] + cs[1][1]) / 2; const a = L.rot * Math.PI / 180; return [d.panX + mx * z + Math.sin(a) * 26, d.panY + my * z - Math.cos(a) * 26]; }
+
+// ---------- Einrasten ----------
+function snapTargets(exclude) {
+  const p = page(), d = doc(); const vx = [0, p.w / 2, p.w, ...d.guides.v], hy = [0, p.h / 2, p.h, ...d.guides.h];
+  for (const L of p.layers) { if (L === exclude || L.type === 'bg' || !L.visible) continue; const b = aabb(L); vx.push(b.x0, (b.x0 + b.x1) / 2, b.x1); hy.push(b.y0, (b.y0 + b.y1) / 2, b.y1); }
+  return { vx, hy };
+}
+function bestSnap(vals, targets, grid, tol) {
+  let best = null;
+  for (const v of vals) {
+    for (const t of targets) { const dd = t - v; if (Math.abs(dd) <= tol && (!best || Math.abs(dd) < Math.abs(best.d))) best = { d: dd, line: t }; }
+    if (grid) { const t = Math.round(v / grid) * grid; const dd = t - v; if (Math.abs(dd) <= tol && (!best || Math.abs(dd) < Math.abs(best.d) - 1e-6)) best = { d: dd, line: t }; }
+  }
+  return best;
+}
+function snapEnabled(e) { return state.snap && !(e && e.altKey); }
+
+// ---------- Interaktion Arbeitsfläche ----------
+let drag = null; const pointers = new Map(); let pinch = null; let spaceDown = false;
+
+stage.addEventListener('pointerdown', e => {
+  const d = doc(); if (!d) return;
+  stage.setPointerCapture(e.pointerId);
+  pointers.set(e.pointerId, stagePt(e));
+  if (pointers.size === 2) { // Zwei Finger: zoomen/verschieben
+    if (drag && drag.undoOnCancel) { restore(d.hist.pop()); }
+    drag = null; marquee = null; snapLines = [];
+    const [a, b] = [...pointers.values()];
+    pinch = { dist: Math.hypot(a.sx - b.sx, a.sy - b.sy), cx: (a.sx + b.sx) / 2, cy: (a.sy + b.sy) / 2 };
+    redraw(); return;
+  }
+  if (pointers.size > 2) return;
+  $('#hint').style.display = 'none';
+  const { sx, sy } = stagePt(e); const m = screenToMm(sx, sy); const p = page();
+  const tool = (spaceDown || e.button === 1) ? 'hand' : state.tool;
+  if (tool === 'hand') { drag = { kind: 'pan', sx, sy, px: d.panX, py: d.panY }; return; }
+  if (tool === 'text') {
+    commit(); const L = newLayer({ type: 'text', name: 'Text', text: 'Text', size: 6, color: '#1a1a1a', x: m.x, y: m.y - 4 });
+    measureText(L); L.tw = L.w; p.layers.push(L); p.active = L.id; setTool('move'); renderAll();
+    setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30); return;
+  }
+  if (tool === 'select') {
+    const s = p.sel;
+    if (s && m.x >= s.x && m.x <= s.x + s.w && m.y >= s.y && m.y <= s.y + s.h) { startGhostFromSelection(e); return; }
+    p.sel = null; marquee = { x: m.x, y: m.y, w: 0, h: 0, ox: m.x, oy: m.y }; drag = { kind: 'marquee' }; updateSelbar(); redraw(); return;
+  }
+  // Verschieben-Werkzeug
+  const L = activeLayer(); const tol = e.pointerType === 'touch' ? 16 : 9;
+  if (L && L.type !== 'bg' && L.visible) {
+    const rh = rotHandle(L);
+    if (Math.hypot(sx - rh[0], sy - rh[1]) <= tol + 2) { commit(); drag = { kind: 'rot', L, undoOnCancel: true }; return; }
+    const cs = corners(L);
+    for (let i = 0; i < 4; i++) {
+      const cx = d.panX + cs[i][0] * d.zoom, cy = d.panY + cs[i][1] * d.zoom;
+      if (Math.hypot(sx - cx, sy - cy) <= tol) {
+        commit(); const sgn = [[-1, -1], [1, -1], [1, 1], [-1, 1]][i];
+        drag = { kind: 'scale', L, anchor: cs[(i + 2) % 4], sgn, w0: L.w, h0: L.h, tw0: L.tw, size0: L.size, undoOnCancel: true }; return;
+      }
+    }
+  }
+  // Hilfslinie greifen
+  const gt = 5 / d.zoom;
+  const gv = d.guides.v.findIndex(x => Math.abs(x - m.x) < gt), gh = d.guides.h.findIndex(y => Math.abs(y - m.y) < gt);
+  const hit = hitLayer(m.x, m.y);
+  if ((gv >= 0 || gh >= 0) && (!hit || hit.id !== p.active)) { commit(); drag = gv >= 0 ? { kind: 'guide', axis: 'v', i: gv } : { kind: 'guide', axis: 'h', i: gh }; return; }
+  if (hit) {
+    p.active = hit.id; commit();
+    drag = { kind: 'move', L: hit, ox: m.x - hit.x, oy: m.y - hit.y, x0: hit.x, y0: hit.y, undoOnCancel: true, moved: false };
+    renderPanel(); redraw(); return;
+  }
+  p.active = p.layers[0] && p.layers[0].type === 'bg' ? p.layers[0].id : null; renderPanel(); redraw();
+});
+
+stage.addEventListener('pointermove', e => {
+  const d = doc(); if (!d) return;
+  const pt = stagePt(e);
+  if (pointers.has(e.pointerId)) pointers.set(e.pointerId, pt);
+  if (pinch && pointers.size === 2) {
+    const [a, b] = [...pointers.values()]; const dist = Math.hypot(a.sx - b.sx, a.sy - b.sy), cx = (a.sx + b.sx) / 2, cy = (a.sy + b.sy) / 2;
+    d.panX += cx - pinch.cx; d.panY += cy - pinch.cy; zoomAt(dist / pinch.dist, cx, cy); pinch = { dist, cx, cy }; return;
+  }
+  const m = screenToMm(pt.sx, pt.sy); hover = m; updatePos(m);
+  if (!drag) { updateCursor(pt, m); renderRulers(); return; }
+  const p = page();
+  if (drag.kind === 'pan') { d.panX = drag.px + pt.sx - drag.sx; d.panY = drag.py + pt.sy - drag.sy; redraw(); return; }
+  if (drag.kind === 'marquee') {
+    let x1 = m.x, y1 = m.y;
+    if (snapEnabled(e)) { const tg = snapTargets(null), tol = SNAP_PX / d.zoom; const bx = bestSnap([x1], tg.vx, state.grid && state.gridMm, tol), by = bestSnap([y1], tg.hy, state.grid && state.gridMm, tol); if (bx) x1 += bx.d; if (by) y1 += by.d; }
+    marquee.x = Math.min(marquee.ox, x1); marquee.y = Math.min(marquee.oy, y1); marquee.w = Math.abs(x1 - marquee.ox); marquee.h = Math.abs(y1 - marquee.oy); redraw(); return;
+  }
+  if (drag.kind === 'guide') { if (drag.axis === 'v') d.guides.v[drag.i] = m.x; else d.guides.h[drag.i] = m.y; drag.out = drag.axis === 'v' ? pt.sx < 0 : pt.sy < 0; redraw(); return; }
+  const L = drag.L;
+  if (drag.kind === 'move') {
+    // Über die Tab-Leiste gezogen? -> Ebene in anderes Dokument ziehen
+    if (e.clientY < $('#tabs').getBoundingClientRect().bottom) {
+      restore(d.hist.pop()); drag = null; snapLines = [];
+      const src = activeLayer(); startGhost(e, layerBitmap(src), src.w, src.h, src.name, src.opacity); return;
+    }
+    let nx = m.x - drag.ox, ny = m.y - drag.oy; snapLines = [];
+    if (snapEnabled(e)) {
+      L.x = nx; L.y = ny; const b = aabb(L), tg = snapTargets(L), tol = SNAP_PX / d.zoom;
+      const sx = bestSnap([b.x0, (b.x0 + b.x1) / 2, b.x1], tg.vx, state.grid && state.gridMm, tol);
+      const sy = bestSnap([b.y0, (b.y0 + b.y1) / 2, b.y1], tg.hy, state.grid && state.gridMm, tol);
+      if (sx) { nx += sx.d; snapLines.push({ v: sx.line }); } if (sy) { ny += sy.d; snapLines.push({ h: sy.line }); }
+    }
+    if (e.shiftKey) { if (Math.abs(nx - drag.x0) > Math.abs(ny - drag.y0)) ny = drag.y0; else nx = drag.x0; }
+    L.x = nx; L.y = ny; drag.moved = true; redraw(); renderProps(); return;
+  }
+  if (drag.kind === 'scale') {
+    const [ax, ay] = drag.anchor; let px = m.x, py = m.y; snapLines = [];
+    if (snapEnabled(e) && L.rot === 0) {
+      const tg = snapTargets(L), tol = SNAP_PX / d.zoom;
+      const sx = bestSnap([px], tg.vx, state.grid && state.gridMm, tol), sy = bestSnap([py], tg.hy, state.grid && state.gridMm, tol);
+      if (sx && (!sy || Math.abs(sx.d) <= Math.abs(sy.d))) { px += sx.d; snapLines.push({ v: sx.line }); py = null; }
+      else if (sy) { py += sy.d; snapLines.push({ h: sy.line }); px = null; }
+    }
+    const a = L.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a);
+    let k;
+    if (px === null) k = Math.abs(py - ay) / drag.h0;
+    else if (py === null) k = Math.abs(px - ax) / drag.w0;
+    else { const dx = px - ax, dy = py - ay; const lx = dx * c + dy * s, ly = -dx * s + dy * c; k = Math.max(0.02, (lx * drag.sgn[0] * drag.w0 + ly * drag.sgn[1] * drag.h0) / (drag.w0 ** 2 + drag.h0 ** 2)); }
+    k = Math.max(0.02, k);
+    const w = drag.w0 * k, h = drag.h0 * k;
+    const hx = drag.sgn[0] * w / 2, hy = drag.sgn[1] * h / 2; // Mitte = Anker + R*(halbe Diagonale)
+    const cx = ax + hx * c - hy * s, cy = ay + hx * s + hy * c;
+    L.w = w; L.h = h; L.x = cx - w / 2; L.y = cy - h / 2;
+    if (L.type === 'text') { L.size = drag.size0 * k; L.tw = drag.tw0 * k; }
+    redraw(); renderProps(); return;
+  }
+  if (drag.kind === 'rot') {
+    const cx = L.x + L.w / 2, cy = L.y + L.h / 2; let ang = Math.atan2(m.x - cx, -(m.y - cy)) * 180 / Math.PI;
+    if (e.shiftKey || snapEnabled(e)) { const r = Math.round(ang / 15) * 15; if (e.shiftKey || Math.abs(r - ang) < 3) ang = r; }
+    L.rot = Math.round(((ang % 360) + 360) % 360 * 10) / 10; if (L.rot > 180) L.rot -= 360; redraw(); renderProps(); return;
+  }
+});
+
+function endPointer(e) {
+  pointers.delete(e.pointerId);
+  if (pinch) { if (pointers.size < 2) pinch = null; return; }
+  const d = doc(); if (!d || !drag) return;
+  const p = page();
+  if (drag.kind === 'marquee') {
+    if (marquee.w > 1 && marquee.h > 1) { const x0 = clamp(marquee.x, 0, p.w), y0 = clamp(marquee.y, 0, p.h); p.sel = { x: x0, y: y0, w: clamp(marquee.x + marquee.w, 0, p.w) - x0, h: clamp(marquee.y + marquee.h, 0, p.h) - y0 }; }
+    marquee = null; updateSelbar();
+  }
+  if (drag.kind === 'guide' && drag.out) { if (drag.axis === 'v') d.guides.v.splice(drag.i, 1); else d.guides.h.splice(drag.i, 1); }
+  if (drag.kind === 'move' && !drag.moved) d.hist.pop();
+  drag = null; snapLines = []; renderAll();
+}
+stage.addEventListener('pointerup', endPointer);
+stage.addEventListener('pointercancel', endPointer);
+stage.addEventListener('pointerleave', () => { if (!drag) { hover = null; renderRulers(); } });
+stage.addEventListener('wheel', e => {
+  e.preventDefault(); const d = doc(); if (!d) return; const { sx, sy } = stagePt(e);
+  if (e.ctrlKey || e.metaKey) zoomAt(Math.exp(-e.deltaY * 0.01), sx, sy);
+  else { d.panX -= e.deltaX; d.panY -= e.deltaY; redraw(); }
+}, { passive: false });
+// Safari-Gesten (Trackpad) abfangen
+['gesturestart', 'gesturechange'].forEach(t => document.addEventListener(t, e => e.preventDefault()));
+
+function updateCursor(pt, m) {
+  const d = doc(); let c = 'default';
+  if (state.tool === 'hand' || spaceDown) c = 'grab';
+  else if (state.tool === 'text') c = 'text';
+  else if (state.tool === 'select') { const s = page().sel; c = s && m.x >= s.x && m.x <= s.x + s.w && m.y >= s.y && m.y <= s.y + s.h ? 'grab' : 'crosshair'; }
+  else {
+    const L = activeLayer();
+    if (L && L.type !== 'bg') {
+      const rh = rotHandle(L); if (Math.hypot(pt.sx - rh[0], pt.sy - rh[1]) < 9) c = 'alias';
+      else if (corners(L).some(([x, y]) => Math.hypot(pt.sx - d.panX - x * d.zoom, pt.sy - d.panY - y * d.zoom) < 9)) c = 'nwse-resize';
+    }
+    if (c === 'default') { const gt = 5 / d.zoom; if (d.guides.v.some(x => Math.abs(x - m.x) < gt)) c = 'ew-resize'; else if (d.guides.h.some(y => Math.abs(y - m.y) < gt)) c = 'ns-resize'; else if (hitLayer(m.x, m.y)) c = 'move'; }
+  }
+  stage.style.cursor = c;
+}
+
+// ---------- Hilfslinien aus dem Lineal ziehen ----------
+for (const [cv, axis] of [[rTop, 'h'], [rLeft, 'v']]) {
+  cv.addEventListener('pointerdown', e => {
+    const d = doc(); if (!d) return; cv.setPointerCapture(e.pointerId); commit();
+    const arr = d.guides[axis]; arr.push(-9999); const i = arr.length - 1;
+    const mv = ev => { const pt = stagePt(ev); const m = screenToMm(pt.sx, pt.sy); let v = axis === 'v' ? m.x : m.y;
+      if (snapEnabled(ev) && state.grid) { const g = state.gridMm, r = Math.round(v / g) * g; if (Math.abs(r - v) < SNAP_PX / d.zoom) v = r; }
+      arr[i] = v; hover = m; updatePos(m); redraw(); };
+    const up = ev => { cv.removeEventListener('pointermove', mv); cv.removeEventListener('pointerup', up); const pt = stagePt(ev);
+      if ((axis === 'v' ? pt.sx : pt.sy) < 0) { arr.splice(i, 1); d.hist.pop(); } else toast(`Hilfslinie bei ${fmt(arr[i])} mm`); redraw(); };
+    cv.addEventListener('pointermove', mv); cv.addEventListener('pointerup', up);
+  });
+}
+
+// ---------- Auswahl -> Ebene / Kopieren ----------
+function renderRegion(p, r, res) {
+  const c = makeCanvas(r.w * res, r.h * res), g = c.getContext('2d');
+  g.setTransform(res, 0, 0, res, -r.x * res, -r.y * res);
+  for (const L of p.layers) drawLayer(g, L);
+  return c;
+}
+function pageRes(p) { return p.res || 8; }
+function selectionBitmap() { const p = page(); return renderRegion(p, p.sel, pageRes(p)); }
+function layerBitmap(L) {
+  if (L.type === 'image' || L.type === 'bg') return L.img;
+  const res = 12, c = makeCanvas(L.w * res, L.h * res), g = c.getContext('2d'); g.scale(res, res);
+  drawLayer(g, { ...L, x: 0, y: 0, rot: 0, opacity: 1 }); return c;
+}
+function addImageLayer(img, w, h, name, x, y, opacity = 1) {
+  const p = page(); commit();
+  const L = newLayer({ name, img, w, h, x: x ?? (p.w - w) / 2, y: y ?? (p.h - h) / 2, opacity });
+  p.layers.push(L); p.active = L.id; setTool('move'); renderAll(); return L;
+}
+$('#selLayer').onclick = () => { const p = page(); if (!p.sel) return; const s = p.sel; addImageLayer(selectionBitmap(), s.w, s.h, 'Ausschnitt', s.x, s.y); p.sel = null; updateSelbar(); toast('Auswahl als neue Ebene'); };
+$('#selCopy').onclick = () => { copy(); };
+$('#selCancel').onclick = () => { page().sel = null; updateSelbar(); redraw(); };
+function updateSelbar() { const p = page(); $('#selbar').classList.toggle('show', !!(p && p.sel && state.tool === 'select')); }
+
+function copy() {
+  const p = page(); if (!p) return;
+  if (p.sel) { state.clip = { img: selectionBitmap(), w: p.sel.w, h: p.sel.h, name: 'Ausschnitt', opacity: 1 }; toast('Auswahl kopiert – in einem anderen Tab „Einfügen“'); return; }
+  const L = activeLayer(); if (!L) return;
+  state.clip = { img: layerBitmap(L), w: L.w, h: L.h, name: L.name, opacity: L.type === 'bg' ? 1 : L.opacity }; toast('Ebene kopiert');
+}
+function paste() { const c = state.clip; if (!c || !doc()) return toast('Zwischenablage leer'); addImageLayer(c.img, c.w, c.h, c.name + ' (Kopie)', undefined, undefined, c.opacity); toast('Eingefügt'); }
+
+// ---------- Ziehen zwischen Dokumenten (Geist) ----------
+const ghost = $('#ghost'); let gDrag = null;
+function startGhostFromSelection(e) { const p = page(); startGhost(e, selectionBitmap(), p.sel.w, p.sel.h, 'Ausschnitt', 1); }
+function startGhost(e, img, w, h, name, opacity) {
+  gDrag = { img, w, h, name, opacity, srcDoc: doc().id, hotTab: null, timer: 0, moved: false };
+  const z = doc().zoom, maxSide = 180; let gw = w * z, gh = h * z; const f = Math.min(1, maxSide / Math.max(gw, gh)); gw *= f; gh *= f; gDrag.f = f;
+  ghost.width = Math.round(gw * dpr); ghost.height = Math.round(gh * dpr); ghost.style.width = gw + 'px'; ghost.style.height = gh + 'px';
+  const g = ghost.getContext('2d'); g.clearRect(0, 0, ghost.width, ghost.height); g.globalAlpha = opacity; g.drawImage(img, 0, 0, ghost.width, ghost.height);
+  moveGhost(e); ghost.style.display = 'block';
+  window.addEventListener('pointermove', moveGhost); window.addEventListener('pointerup', dropGhost, { once: true });
+}
+function moveGhost(e) {
+  if (!gDrag) return; ghost.style.left = e.clientX + 'px'; ghost.style.top = e.clientY + 'px'; gDrag.moved = true;
+  const el = document.elementFromPoint(e.clientX, e.clientY); const tab = el && el.closest('.tab');
+  const id = tab ? +tab.dataset.id : null;
+  if (id !== gDrag.hotTab) {
+    clearTimeout(gDrag.timer); document.querySelectorAll('.tab.hot').forEach(t => t.classList.remove('hot'));
+    gDrag.hotTab = id;
+    if (id && id !== doc().id) { tab.classList.add('hot'); gDrag.timer = setTimeout(() => { const i = state.docs.findIndex(d => d.id === id); if (i >= 0) { switchDoc(i); toast('Jetzt auf der Seite loslassen'); } }, 450); }
+  }
+}
+function dropGhost(e) {
+  window.removeEventListener('pointermove', moveGhost); clearTimeout(gDrag.timer); ghost.style.display = 'none';
+  document.querySelectorAll('.tab.hot').forEach(t => t.classList.remove('hot'));
+  const g = gDrag; gDrag = null;
+  const r = stage.getBoundingClientRect();
+  if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) { toast('Abgebrochen'); return; }
+  const m = screenToMm(e.clientX - r.left, e.clientY - r.top);
+  const off = 14 / doc().zoom; let x = m.x + off, y = m.y + off;
+  const p = page(); p.sel = null; updateSelbar();
+  const L = addImageLayer(g.img, g.w, g.h, g.name, x, y, g.opacity);
+  if (snapEnabled(e)) { const b = aabb(L), tg = snapTargets(L), tol = SNAP_PX * 1.5 / doc().zoom; const sx = bestSnap([b.x0, b.x1], tg.vx, state.grid && state.gridMm, tol), sy = bestSnap([b.y0, b.y1], tg.hy, state.grid && state.gridMm, tol); if (sx) L.x += sx.d; if (sy) L.y += sy.d; }
+  toast(g.srcDoc === doc().id ? 'Als neue Ebene abgelegt' : `In „${doc().name}“ abgelegt – in Originalgröße`); renderAll();
+}
+
+// ---------- Panel ----------
+function renderPanel() {
+  const p = page(), list = $('#layers'); list.innerHTML = '';
+  if (!p) { $('#props').innerHTML = ''; return; }
+  for (let i = p.layers.length - 1; i >= 0; i--) {
+    const L = p.layers[i], row = document.createElement('div'); row.className = 'ly' + (L.id === p.active ? ' act' : '');
+    const th = makeCanvas(80, 60); th.className = 'th'; const g = th.getContext('2d');
+    const src = L.type === 'text' ? null : L.img;
+    if (src) { const f = Math.min(80 / src.width, 60 / src.height); g.drawImage(src, (80 - src.width * f) / 2, (60 - src.height * f) / 2, src.width * f, src.height * f); }
+    else if (L.type === 'text') { g.fillStyle = '#fff'; g.font = 'bold 34px Helvetica'; g.textAlign = 'center'; g.fillText('T', 40, 44); }
+    row.innerHTML = `<button class="eye ${L.visible ? '' : 'off'}" title="Ein-/Ausblenden">👁</button>`;
+    row.appendChild(th);
+    row.insertAdjacentHTML('beforeend', `<span class="ln"></span><span class="op">${L.type === 'bg' ? '' : Math.round(L.opacity * 100) + ' %'}</span><button class="lock" title="Sperren">${L.locked ? '🔒' : '🔓'}</button>`);
+    row.querySelector('.ln').textContent = L.name;
+    row.querySelector('.eye').onclick = ev => { ev.stopPropagation(); commit(); L.visible = !L.visible; renderAll(); };
+    row.querySelector('.lock').onclick = ev => { ev.stopPropagation(); commit(); L.locked = !L.locked; renderAll(); };
+    // Antippen = auswählen, Ziehen = in anderes Dokument ziehen
+    row.addEventListener('pointerdown', ev => {
+      if (ev.target.closest('button')) return;
+      p.active = L.id; renderAll();
+      const x0 = ev.clientX, y0 = ev.clientY;
+      const mv = e2 => { if (Math.hypot(e2.clientX - x0, e2.clientY - y0) > 8) { cleanup(); startGhost(e2, layerBitmap(L), L.w, L.h, L.name, L.type === 'bg' ? 1 : L.opacity); } };
+      const cleanup = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', cleanup); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', cleanup);
+    });
+    list.appendChild(row);
+  }
+  const L = activeLayer();
+  const op = $('#opacity'); op.disabled = !L || L.type === 'bg'; op.value = L ? Math.round(L.opacity * 100) : 100; $('#opVal').textContent = op.value + ' %';
+  $('#lyDel').disabled = $('#lyUp').disabled = $('#lyDown').disabled = !L || L.type === 'bg';
+  renderProps(true);
+}
+let propsFor = null;
+function renderProps(force) {
+  const L = activeLayer(), el = $('#props');
+  if (!force && propsFor === (L && L.id) && document.activeElement && el.contains(document.activeElement)) return;
+  if (!force && propsFor === (L && L.id)) { // nur Werte aktualisieren
+    for (const [k, v] of [['pX', L.x], ['pY', L.y], ['pW', L.w], ['pH', L.h], ['pR', L.rot]]) { const i = $('#' + k); if (i) i.value = fmt(v); }
+    return;
+  }
+  propsFor = L && L.id;
+  if (!L) { el.innerHTML = '<div class="empty">Keine Ebene gewählt</div>'; return; }
+  if (L.type === 'bg') { el.innerHTML = `<div class="empty">Hintergrund (gesperrt): ${fmt(page().w)} × ${fmt(page().h)} mm. Mit „Auswahl“ einen Ausschnitt nehmen.</div>`; return; }
+  el.innerHTML = `
+    <label>Name</label><input class="wide" id="pName">
+    <label>X</label><input id="pX" inputmode="decimal"><label>Y</label><input id="pY" inputmode="decimal">
+    <label>B</label><input id="pW" inputmode="decimal"><label>H</label><input id="pH" inputmode="decimal">
+    <label>Dreh.</label><input id="pR" inputmode="decimal"><label>°</label><span></span>
+    ${L.type === 'text' ? `<label>Text</label><input class="wide" id="pText"><label>Farbe</label><input id="pCol" type="color" style="padding:0;height:28px">` : ''}
+    <div class="full">
+      ${L.type === 'image' ? `<button id="pWhite" class="${L.white ? 'on' : ''}">Weiß entfernen</button>` : ''}
+      <button id="pFlip">Spiegeln</button><button id="pR0">Drehung 0°</button>
+    </div>`;
+  $('#pName').value = L.name;
+  for (const [k, v] of [['pX', L.x], ['pY', L.y], ['pW', L.w], ['pH', L.h], ['pR', L.rot]]) $('#' + k).value = fmt(v);
+  const num = s => parseFloat(String(s).replace(',', '.'));
+  const bind = (id, fn) => { const i = $('#' + id); i.addEventListener('focus', () => commit()); i.addEventListener('change', () => { const v = num(i.value); if (!isNaN(v)) { fn(v); redraw(); renderProps(); renderPanelLight(); } }); };
+  bind('pX', v => L.x = v); bind('pY', v => L.y = v); bind('pR', v => L.rot = v);
+  bind('pW', v => { const k = v / L.w; L.h *= k; L.w = v; if (L.type === 'text') { L.size *= k; L.tw *= k; } });
+  bind('pH', v => { const k = v / L.h; L.w *= k; L.h = v; if (L.type === 'text') { L.size *= k; L.tw *= k; } });
+  $('#pName').addEventListener('focus', () => commit()); $('#pName').addEventListener('input', e => { L.name = e.target.value; renderPanelLight(); });
+  if (L.type === 'text') {
+    $('#pText').value = L.text; $('#pCol').value = L.color;
+    $('#pText').addEventListener('focus', () => commit());
+    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
+    $('#pCol').addEventListener('input', e => { L.color = e.target.value; redraw(); });
+  }
+  if ($('#pWhite')) $('#pWhite').onclick = () => { commit(); toggleWhite(L); renderAll(); };
+  $('#pFlip').onclick = () => { commit(); const src = L.type === 'text' ? layerBitmap(L) : L.img; const c = makeCanvas(src.width, src.height), g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); if (L.type === 'text') { L.type = 'image'; } L.img = c; L.orig = null; L.white = false; renderAll(); };
+  $('#pR0').onclick = () => { commit(); L.rot = 0; renderAll(); };
+}
+function renderPanelLight() { const p = page(); const rows = document.querySelectorAll('#layers .ly'); p.layers.slice().reverse().forEach((L, i) => { const r = rows[i]; if (!r) return; r.querySelector('.ln').textContent = L.name; r.querySelector('.op').textContent = L.type === 'bg' ? '' : Math.round(L.opacity * 100) + ' %'; }); }
+
+function toggleWhite(L) {
+  if (L.white) { L.img = L.orig || L.img; L.white = false; return; }
+  const src = L.img, c = makeCanvas(src.width, src.height), g = c.getContext('2d'); g.drawImage(src, 0, 0);
+  const id = g.getImageData(0, 0, c.width, c.height), a = id.data;
+  for (let i = 0; i < a.length; i += 4) {
+    const lum = (0.3 * a[i] + 0.59 * a[i + 1] + 0.11 * a[i + 2]) / 255;
+    const t = clamp((0.88 - lum) / 0.38, 0, 1); // hell -> durchsichtig, Tinte bleibt
+    a[i + 3] = Math.round(a[i + 3] * t);
+    if (t > 0) { const k = 1 / Math.max(t, .35); for (let j = 0; j < 3; j++) a[i + j] = clamp(255 - (255 - a[i + j]) * k, 0, 255); }
+  }
+  g.putImageData(id, 0, 0); L.orig = src; L.img = c; L.white = true;
+}
+
+$('#opacity').addEventListener('pointerdown', () => commit());
+$('#opacity').addEventListener('keydown', () => commit());
+$('#opacity').addEventListener('input', e => { const L = activeLayer(); if (!L || L.type === 'bg') return; L.opacity = e.target.value / 100; $('#opVal').textContent = e.target.value + ' %'; renderPanelLight(); redraw(); });
+function moveLayer(dir) { const p = page(), L = activeLayer(); if (!L || L.type === 'bg') return; const i = p.layers.indexOf(L), j = i + dir; if (j < 0 || j >= p.layers.length || p.layers[j].type === 'bg') return; commit(); p.layers.splice(i, 1); p.layers.splice(j, 0, L); renderAll(); }
+$('#lyUp').onclick = () => moveLayer(1); $('#lyDown').onclick = () => moveLayer(-1);
+function dupLayer() { const p = page(); if (p.sel) return $('#selLayer').onclick(); const L = activeLayer(); if (!L) return; commit(); const c = { ...L, id: uid++, name: L.name + ' Kopie', type: L.type === 'bg' ? 'image' : L.type, locked: false, x: L.x + 5, y: L.y + 5 }; p.layers.push(c); p.active = c.id; renderAll(); }
+$('#lyDup').onclick = dupLayer;
+function delLayer() { const p = page(), L = activeLayer(); if (!L || L.type === 'bg') return; commit(); p.layers.splice(p.layers.indexOf(L), 1); p.active = p.layers.length ? p.layers[p.layers.length - 1].id : null; renderAll(); }
+$('#lyDel').onclick = delLayer;
+$('#btnPaste').onclick = paste;
+
+// ---------- Tabs ----------
+function renderTabs() {
+  const el = $('#tabs'); el.innerHTML = '';
+  state.docs.forEach((d, i) => {
+    const t = document.createElement('div'); t.className = 'tab' + (i === state.cur ? ' act' : ''); t.dataset.id = d.id;
+    t.innerHTML = `<span class="kind">${d.kind}</span><span class="nm"></span><button class="x" title="Schließen">✕</button>`;
+    t.querySelector('.nm').textContent = d.name; t.title = d.name;
+    t.onclick = ev => { if (ev.target.closest('.x')) return; switchDoc(i); };
+    t.querySelector('.x').onclick = () => { state.docs.splice(i, 1); state.cur = Math.min(state.cur, state.docs.length - 1); if (i < state.cur) state.cur--; renderAll(); };
+    el.appendChild(t);
+  });
+  const add = document.createElement('button'); add.id = 'addTab'; add.textContent = '+'; add.title = 'Öffnen'; add.onclick = () => $('#file').click(); el.appendChild(add);
+}
+function switchDoc(i) { state.cur = i; const d = doc(); if (!d.fitted) fitView(); renderAll(); }
+
+// ---------- Status ----------
+function updatePos(m) { $('#stPos').textContent = `x ${fmt(m.x)} · y ${fmt(m.y)} mm`; }
+function updateStatus() {
+  const d = doc(); $('#stZoom').textContent = d ? Math.round(d.zoom / (96 / 25.4) * 100) + ' %' : '–';
+  const p = page(); $('#stSize').textContent = p ? `${fmt(p.w)} × ${fmt(p.h)} mm` : '';
+  $('#pageNav').style.display = d && d.pages.length > 1 ? 'flex' : 'none';
+  if (d) $('#pgLbl').textContent = `Seite ${d.pageIdx + 1}/${d.pages.length}`;
+  $('#btnUndo').disabled = !d || !d.hist.length; $('#btnRedo').disabled = !d || !d.fut.length;
+}
+$('#pgPrev').onclick = () => { const d = doc(); if (d.pageIdx > 0) { d.pageIdx--; d.hist = []; d.fut = []; fitView(); renderAll(); } };
+$('#pgNext').onclick = () => { const d = doc(); if (d.pageIdx < d.pages.length - 1) { d.pageIdx++; d.hist = []; d.fut = []; fitView(); renderAll(); } };
+
+function renderAll() { renderTabs(); renderPanel(); updateStatus(); updateSelbar(); document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === state.tool)); redraw(); }
+function setTool(t) { state.tool = t; if (t !== 'select') { const p = page(); if (p) p.sel = null; } renderAll(); }
+document.querySelectorAll('#tools [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
+
+// ---------- Kopfzeile ----------
+$('#btnOpen').onclick = () => $('#file').click();
+$('#file').onchange = async e => { for (const f of e.target.files) await openFile(f); e.target.value = ''; };
+$('#btnNew').onclick = () => { const p = { w: 210, h: 297, res: 8, layers: [] }; const bg = makeCanvas(210 * 2, 297 * 2); const g = bg.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, bg.width, bg.height); p.layers.push(newLayer({ type: 'bg', name: 'Hintergrund', img: bg, w: 210, h: 297, locked: true })); addDoc(newDoc(`Unbenannt ${state.docs.length + 1}`, 'A4', [p])); };
+$('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
+$('#btnRulers').onclick = () => { state.rulers = !state.rulers; $('#btnRulers').classList.toggle('on', state.rulers); $('#work').classList.toggle('norulers', !state.rulers); setTimeout(resize, 0); };
+$('#btnGrid').onclick = () => { state.grid = !state.grid; $('#btnGrid').classList.toggle('on', state.grid); redraw(); };
+$('#gridSize').onchange = e => { state.gridMm = +e.target.value; state.grid = true; $('#btnGrid').classList.add('on'); redraw(); };
+$('#btnSnap').onclick = () => { state.snap = !state.snap; $('#btnSnap').classList.toggle('on', state.snap); toast(state.snap ? 'Magnet an' : 'Magnet aus'); };
+$('#btnFit').onclick = fitView;
+$('#zoomIn').onclick = () => zoomAt(1.25, VW / 2, VH / 2); $('#zoomOut').onclick = () => zoomAt(0.8, VW / 2, VH / 2);
+$('#hintOk').onclick = () => { $('#hint').style.display = 'none'; };
+$('#panelToggle').onclick = () => $('#panel').classList.toggle('open');
+$('#panelClose').onclick = () => $('#panel').classList.remove('open');
+
+// ---------- Öffnen ----------
+async function openFile(f) {
+  if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return openPdf(f);
+  if (!f.type.startsWith('image/')) return toast('Nur PDF oder Bilder');
+  const img = await createImageBitmap(f).catch(() => null); if (!img) return toast('Bild konnte nicht gelesen werden');
+  let c = makeCanvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0);
+  const maxPx = 4096; if (Math.max(c.width, c.height) > maxPx) { const k = maxPx / Math.max(c.width, c.height), c2 = makeCanvas(c.width * k, c.height * k); c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); c = c2; }
+  const mm = 25.4 / IMG_DPI * Math.max(img.width, img.height) / Math.max(c.width, c.height);
+  const p = { w: c.width * mm, h: c.height * mm, res: 1 / mm, layers: [newLayer({ type: 'bg', name: 'Hintergrund', img: c, w: c.width * mm, h: c.height * mm, locked: true })] };
+  addDoc(newDoc(f.name.replace(/\.[^.]+$/, ''), (f.type.split('/')[1] || 'Bild').toUpperCase().replace('JPEG', 'JPG'), [p]));
+}
+async function pdfLib() { await loadScript(VENDOR + 'pdfjs/pdf.min.js'); const l = window.pdfjsLib; l.GlobalWorkerOptions.workerSrc = VENDOR + 'pdfjs/pdf.worker.min.js'; return l; }
+async function openPdf(f) {
+  toast('PDF wird geladen …');
+  const bytes = new Uint8Array(await f.arrayBuffer());
+  const l = await pdfLib(); const pdf = await l.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
+  const pages = [];
+  for (let i = 1; i <= pdf.numPages; i++) {
+    const pg = await pdf.getPage(i); const v = pg.getViewport({ scale: 1 });
+    const w = v.width / MM_PT, h = v.height / MM_PT;
+    pages.push({ w, h, res: PDF_RES, pdfPage: i, bgReady: false, layers: [newLayer({ type: 'bg', name: `PDF-Seite ${i}`, img: makeCanvas(2, 2), w, h, locked: true })] });
+  }
+  const d = newDoc(f.name.replace(/\.pdf$/i, ''), 'PDF', pages); d.pdf = pdf; d.pdfBytes = bytes; addDoc(d);
+}
+async function ensurePdfBg(d, p) {
+  if (p.loading) return; p.loading = true;
+  const pg = await d.pdf.getPage(p.pdfPage); const v1 = pg.getViewport({ scale: 1 });
+  const vp = pg.getViewport({ scale: p.res * p.w / v1.width });
+  const c = makeCanvas(vp.width, vp.height), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  await pg.render({ canvasContext: g, viewport: vp }).promise;
+  p.layers[0].img = c; p.bgReady = true; renderAll();
+}
+// Dateien auf das Fenster ziehen
+window.addEventListener('dragover', e => { e.preventDefault(); });
+window.addEventListener('drop', async e => { e.preventDefault(); for (const f of e.dataTransfer.files) await openFile(f); });
+// Bild aus der System-Zwischenablage
+window.addEventListener('paste', async e => {
+  if (e.target.closest && e.target.closest('input')) return;
+  const it = [...(e.clipboardData && e.clipboardData.items || [])].find(i => i.type.startsWith('image/'));
+  if (!it) return paste();
+  e.preventDefault(); const img = await createImageBitmap(it.getAsFile()); const c = makeCanvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0);
+  if (!doc()) return openFile(new File([it.getAsFile()], 'Eingefügt.png', { type: it.type }));
+  const mm = 25.4 / 150; addImageLayer(c, c.width * mm, c.height * mm, 'Eingefügt'); toast('Bild eingefügt');
+});
+
+// ---------- Export ----------
+function download(blob, name) {
+  const file = new File([blob], name, { type: blob.type });
+  if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) { navigator.share({ files: [file] }).catch(() => {}); return; }
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+}
+$('#btnPng').onclick = () => { const d = doc(); if (!d) return; const p = page(); const c = renderRegion(p, { x: 0, y: 0, w: p.w, h: p.h }, Math.min(pageRes(p), 12)); c.toBlob(b => download(b, `${d.name}.png`), 'image/png'); };
+// PDF-Export: jede Seite wird fest zu EINEM Bild zusammengefügt (keine Ebenen, keine abtrennbaren Objekte, nicht umkehrbar).
+const EXPORT_RES = 300 / 25.4;
+async function flattenPage(d, p) {
+  const res = EXPORT_RES, c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  let layers = p.layers;
+  if (d.pdf && p.pdfPage) { // Originalseite in voller Export-Auflösung neu rendern
+    const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: c.width / v1.width });
+    const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
+    await pg.render({ canvasContext: bgc, viewport: vp }).promise;
+    layers = [{ ...p.layers[0], img: bg }, ...p.layers.slice(1)];
+  }
+  g.setTransform(res, 0, 0, res, 0, 0);
+  for (const L of layers) drawLayer(g, L);
+  return c;
+}
+$('#btnPdf').onclick = async () => {
+  const d = doc(); if (!d) return; toast('PDF wird erstellt – Ebenen werden zusammengefügt …');
+  await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument } = window.PDFLib;
+  const out = await PDFDocument.create();
+  out.setTitle(d.name); out.setProducer('Bildwerk'); out.setCreator('Bildwerk');
+  for (const p of d.pages) {
+    const c = await flattenPage(d, p);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+    const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+    const pdfPage = out.addPage([p.w * MM_PT, p.h * MM_PT]);
+    pdfPage.drawImage(img, { x: 0, y: 0, width: p.w * MM_PT, height: p.h * MM_PT });
+  }
+  const bytes = await out.save(); download(new Blob([bytes], { type: 'application/pdf' }), `${d.name} (bearbeitet).pdf`);
+  toast('PDF exportiert – eine Bildebene pro Seite');
+};
+
+// ---------- Tastatur ----------
+window.addEventListener('keydown', e => {
+  if (e.target.closest && e.target.closest('input,select')) return;
+  const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
+  if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
+  if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && k === 'c') { e.preventDefault(); copy(); return; }
+  if (mod && k === 'j') { e.preventDefault(); dupLayer(); return; }
+  if (mod && k === 'r') { e.preventDefault(); $('#btnRulers').onclick(); return; }
+  if (mod && k === '0') { e.preventDefault(); fitView(); return; }
+  if (mod && (k === '+' || k === '=')) { e.preventDefault(); zoomAt(1.25, VW / 2, VH / 2); return; }
+  if (mod && k === '-') { e.preventDefault(); zoomAt(0.8, VW / 2, VH / 2); return; }
+  if (mod) return;
+  if (k === ' ') { if (!spaceDown) { spaceDown = true; stage.style.cursor = 'grab'; } e.preventDefault(); return; }
+  if (k === 'v') setTool('move'); else if (k === 'm') setTool('select'); else if (k === 't') setTool('text'); else if (k === 'h') setTool('hand');
+  else if (k === 'escape') { const p = page(); if (p) { p.sel = null; updateSelbar(); redraw(); } }
+  else if (k === 'delete' || k === 'backspace') { e.preventDefault(); delLayer(); }
+  else if (k.startsWith('arrow')) {
+    const L = activeLayer(); if (!L || L.type === 'bg') return; e.preventDefault(); commit(); const st = e.shiftKey ? 10 : 1;
+    if (k === 'arrowleft') L.x -= st; if (k === 'arrowright') L.x += st; if (k === 'arrowup') L.y -= st; if (k === 'arrowdown') L.y += st; redraw(); renderProps();
+  }
+});
+window.addEventListener('keyup', e => { if (e.key === ' ') { spaceDown = false; stage.style.cursor = ''; } });
+
+// ---------- Demo-Dokumente ----------
+function demoContract() {
+  const res = 6, W = 210, H = 297, c = makeCanvas(W * res, H * res), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(res, res);
+  g.fillStyle = '#1b3a5c'; g.fillRect(20, 18, 6, 6); g.fillStyle = '#222'; g.font = 'bold 7px Helvetica, Arial'; g.fillText('Mietvertrag über Wohnraum', 30, 23.5);
+  g.font = '3.4px Helvetica, Arial'; g.fillStyle = '#555'; g.fillText('zwischen Vermieter und Mieter · Musterstraße 12, 80331 München', 30, 29);
+  const lines = ['§ 1 Mietsache', 'Vermietet wird die Wohnung im 2. OG links, bestehend aus 3 Zimmern, Küche, Bad und Balkon.', 'Die Wohnfläche beträgt ca. 78 m². Mitvermietet ist ein Kellerabteil Nr. 7.', '', '§ 2 Mietzeit', 'Das Mietverhältnis beginnt am 01.02.2027 und läuft auf unbestimmte Zeit.', '', '§ 3 Miete', 'Die monatliche Grundmiete beträgt 1.240,00 €, zuzüglich Vorauszahlung auf die', 'Betriebskosten von 260,00 €. Die Miete ist bis zum dritten Werktag eines Monats fällig.', '', '§ 4 Kaution', 'Der Mieter leistet eine Mietsicherheit in Höhe von drei Nettokaltmieten.', '', '§ 5 Schönheitsreparaturen', 'Es gelten die gesetzlichen Bestimmungen. Haustiere nach Absprache.'];
+  let y = 46; g.fillStyle = '#222';
+  for (const t of lines) { g.font = (t.startsWith('§') ? 'bold ' : '') + '3.6px Helvetica, Arial'; g.fillText(t, 20, y); y += t ? 6 : 4; }
+  g.strokeStyle = '#333'; g.lineWidth = .3;
+  g.beginPath(); g.moveTo(20, 235); g.lineTo(90, 235); g.moveTo(120, 235); g.lineTo(190, 235); g.stroke();
+  g.font = '3px Helvetica, Arial'; g.fillStyle = '#555'; g.fillText('Ort, Datum', 20, 240); g.fillText('Unterschrift Mieter', 120, 240);
+  g.fillStyle = '#999'; g.fillText('Seite 1 von 1', 95, 285);
+  const p = { w: W, h: H, res, layers: [newLayer({ type: 'bg', name: 'PDF-Seite 1', img: c, w: W, h: H, locked: true })] };
+  return newDoc('Mietvertrag', 'PDF', [p]);
+}
+function demoSignature() {
+  const res = 10, W = 120, H = 80, c = makeCanvas(W * res, H * res), g = c.getContext('2d');
+  const grd = g.createLinearGradient(0, 0, c.width, c.height); grd.addColorStop(0, '#f1efe8'); grd.addColorStop(1, '#dcd8cd'); g.fillStyle = grd; g.fillRect(0, 0, c.width, c.height);
+  // Papierstruktur
+  for (let i = 0; i < 9000; i++) { g.fillStyle = `rgba(0,0,0,${Math.random() * .04})`; g.fillRect(Math.random() * c.width, Math.random() * c.height, 2, 2); }
+  g.strokeStyle = 'rgba(80,110,160,.16)'; g.lineWidth = 3; for (let y = 120; y < c.height; y += 90) { g.beginPath(); g.moveTo(0, y); g.lineTo(c.width, y + 6); g.stroke(); }
+  g.scale(res, res); g.strokeStyle = '#1f3a8a'; g.lineCap = 'round'; g.lineJoin = 'round'; g.lineWidth = .75;
+  g.beginPath(); g.moveTo(30, 44); g.bezierCurveTo(22, 34, 38, 28, 40, 35); g.bezierCurveTo(42, 42, 24, 48, 28, 54); g.bezierCurveTo(31, 58, 40, 52, 42, 46);
+  g.bezierCurveTo(44, 40, 46, 46, 48, 44); g.bezierCurveTo(50, 40, 52, 47, 55, 43); g.bezierCurveTo(57, 39, 58, 48, 61, 44); g.bezierCurveTo(63, 41, 63, 30, 66, 32);
+  g.bezierCurveTo(68, 34, 64, 48, 67, 47); g.bezierCurveTo(70, 46, 71, 41, 74, 43); g.bezierCurveTo(77, 45, 78, 40, 81, 42); g.bezierCurveTo(84, 44, 86, 40, 92, 38); g.stroke();
+  g.lineWidth = .6; g.beginPath(); g.moveTo(26, 57); g.bezierCurveTo(45, 54, 70, 55, 95, 50); g.stroke();
+  const p = { w: W, h: H, res, layers: [newLayer({ type: 'bg', name: 'Hintergrund', img: c, w: W, h: H, locked: true })] };
+  return newDoc('Unterschrift-Foto', 'JPG', [p]);
+}
+
+new ResizeObserver(resize).observe($('#stageWrap'));
+state.docs.push(demoContract(), demoSignature()); state.cur = 0;
+document.fonts && document.fonts.ready.then(redraw);
+resize(); renderAll();
+window.__bw = { state, doc, page, activeLayer }; // für Tests
