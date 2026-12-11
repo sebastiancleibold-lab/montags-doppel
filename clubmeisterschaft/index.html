@@ -654,9 +654,10 @@ const aktionen = {
   abmelden: el => { const c = komp(el.dataset.id); frage(`Von ${esc(c.name)} abmelden?`, "Abmelden", () => { c.regs = c.regs.filter(x => x.mid !== S.me); speichern(); render(); toast("Abgemeldet"); }); },
   spiel: el => spielDialog(komp(el.dataset.id), el.dataset.m),
   adminLogin: () => dialog(`<h3>Turnierleitung</h3><p class="muted klein">Im echten Betrieb meldet sich die Turnierleitung per E-Mail-Link an. In der Demo genügt der Code <b>admin</b>.</p>
-    <div class="feld"><label for="code">Admin-Code</label><input id="code" type="password"></div><div id="afehl"></div>
+    <div class="feld"><label for="code">Admin-Code</label><input id="code" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" placeholder="admin"></div><div id="afehl"></div>
+    <div class="klein"><a href="#" id="demoAdmin">Demo: Code einsetzen</a></div>
     <div class="knoepfe"><button class="btn zweit" data-a="zu">Abbrechen</button><button class="btn" id="aok">Freischalten</button></div>`,
-    d => { const go = () => { if ($("#code", d).value.trim().toLowerCase() === "admin") { S.admin = true; speichern(); schliessen(); render(); } else $("#afehl", d).innerHTML = `<p class="fehler">Falscher Code.</p>`; }; $("#aok", d).onclick = go; $("#code", d).onkeydown = e => e.key === "Enter" && go(); }),
+    d => { $("#demoAdmin", d).onclick = e => { e.preventDefault(); $("#code", d).value = "admin"; }; const go = () => { if ($("#code", d).value.replace(/\s/g, "").toLowerCase() === "admin") { S.admin = true; speichern(); schliessen(); render(); } else $("#afehl", d).innerHTML = `<p class="fehler">Falscher Code.</p>`; }; $("#aok", d).onclick = go; $("#code", d).onkeydown = e => e.key === "Enter" && go(); }),
   vorschau: el => { const c = komp(el.dataset.id); adminVorschau[c.id] = auslosen(c, S.members, Math.floor(Math.random() * 1e9)); render(); },
   vorschauWeg: el => { delete adminVorschau[el.dataset.id]; render(); },
   veroeffentlichen: el => {
