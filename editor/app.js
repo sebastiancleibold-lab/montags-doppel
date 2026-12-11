@@ -649,36 +649,37 @@ function download(blob, name) {
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
 $('#btnPng').onclick = () => { const d = doc(); if (!d) return; const p = page(); const c = renderRegion(p, { x: 0, y: 0, w: p.w, h: p.h }, Math.min(pageRes(p), 12)); c.toBlob(b => download(b, `${d.name}.png`), 'image/png'); };
+// PDF-Export: jede Seite wird fest zu EINEM Bild zusammengefügt (keine Ebenen, keine abtrennbaren Objekte, nicht umkehrbar).
+const EXPORT_RES = 300 / 25.4;
+async function flattenPage(d, p) {
+  const res = EXPORT_RES, c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
+  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
+  let layers = p.layers;
+  if (d.pdf && p.pdfPage) { // Originalseite in voller Export-Auflösung neu rendern
+    const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
+    const vp = pg.getViewport({ scale: c.width / v1.width });
+    const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
+    await pg.render({ canvasContext: bgc, viewport: vp }).promise;
+    layers = [{ ...p.layers[0], img: bg }, ...p.layers.slice(1)];
+  }
+  g.setTransform(res, 0, 0, res, 0, 0);
+  for (const L of layers) drawLayer(g, L);
+  return c;
+}
 $('#btnPdf').onclick = async () => {
-  const d = doc(); if (!d) return; toast('PDF wird erstellt …');
-  await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument, StandardFonts, degrees, rgb } = window.PDFLib;
-  const out = await PDFDocument.create(); const src = d.pdfBytes ? await PDFDocument.load(d.pdfBytes, { ignoreEncryption: true }) : null;
-  const font = await out.embedFont(StandardFonts.Helvetica);
-  for (let pi = 0; pi < d.pages.length; pi++) {
-    const p = d.pages[pi]; let pdfPage;
-    const bg = p.layers[0];
-    if (src && p.pdfPage) { [pdfPage] = await out.copyPages(src, [p.pdfPage - 1]); out.addPage(pdfPage); }
-    else { pdfPage = out.addPage([p.w * MM_PT, p.h * MM_PT]); }
-    const H = pdfPage.getHeight(), k = pdfPage.getWidth() / p.w;
-    for (const L of p.layers) {
-      if (!L.visible) continue;
-      if (L.type === 'bg' && src && p.pdfPage) continue; // Original bleibt Vektor
-      const a = L.rot * Math.PI / 180, c = Math.cos(a), s = Math.sin(a), cx = L.x + L.w / 2, cy = L.y + L.h / 2;
-      const bl = [-L.w / 2, L.h / 2]; const X = (cx + bl[0] * c - bl[1] * s) * k, Y = H - (cy + bl[0] * s + bl[1] * c) * k;
-      if (L.type === 'text') {
-        const col = L.color.match(/\w\w/g).map(h => parseInt(h, 16) / 255);
-        const base = [-L.w / 2, -L.h / 2 + L.size * 0.95]; const bx = (cx + base[0] * c - base[1] * s) * k, by = H - (cy + base[0] * s + base[1] * c) * k;
-        pdfPage.drawText(L.text, { x: bx, y: by, size: L.size * k * (L.w / (L.tw || L.w)), font, color: rgb(...col), opacity: L.opacity, rotate: degrees(-L.rot) });
-        continue;
-      }
-      const isPng = L.type !== 'bg' || L.white;
-      const blob = await new Promise(r => L.img.toBlob(r, isPng ? 'image/png' : 'image/jpeg', 0.92));
-      const bytes = new Uint8Array(await blob.arrayBuffer());
-      const img = isPng ? await out.embedPng(bytes) : await out.embedJpg(bytes);
-      pdfPage.drawImage(img, { x: X, y: Y, width: L.w * k, height: L.h * k, rotate: degrees(-L.rot), opacity: L.opacity });
-    }
+  const d = doc(); if (!d) return; toast('PDF wird erstellt – Ebenen werden zusammengefügt …');
+  await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument } = window.PDFLib;
+  const out = await PDFDocument.create();
+  out.setTitle(d.name); out.setProducer('Bildwerk'); out.setCreator('Bildwerk');
+  for (const p of d.pages) {
+    const c = await flattenPage(d, p);
+    const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+    const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
+    const pdfPage = out.addPage([p.w * MM_PT, p.h * MM_PT]);
+    pdfPage.drawImage(img, { x: 0, y: 0, width: p.w * MM_PT, height: p.h * MM_PT });
   }
   const bytes = await out.save(); download(new Blob([bytes], { type: 'application/pdf' }), `${d.name} (bearbeitet).pdf`);
+  toast('PDF exportiert – eine Bildebene pro Seite');
 };
 
 // ---------- Tastatur ----------
