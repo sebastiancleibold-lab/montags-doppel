@@ -1,0 +1,734 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#074D95">
+<meta name="robots" content="noindex">
+<title>Clubmeisterschaft 2027 · SV Weißblau-Allianz München</title>
+<style>
+  :root{
+    --blau:#0170B9; --dunkel:#074D95; --hell:#E8F1FA; --streifen:#5B9BD5;
+    --text:#2B2F36; --grau:#6B7280; --linie:#D5D8DC; --bg:#F4F7FB; --weiss:#fff;
+    --gruen:#1E8E4E; --orange:#C77700; --rot:#C62828;
+    --r:12px;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0}
+  body{font-family:-apple-system,system-ui,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;color:var(--text);background:var(--bg);font-size:16px;line-height:1.4;-webkit-text-size-adjust:100%}
+  button,input,select,textarea{font:inherit;color:inherit}
+  a{color:var(--blau)}
+  header{background:var(--dunkel);color:#fff;position:sticky;top:0;z-index:20;box-shadow:0 2px 6px rgba(0,0,0,.15)}
+  .raute{height:8px;background:
+     repeating-linear-gradient(60deg,#fff 0 6px,var(--streifen) 6px 12px),var(--streifen);
+     background-blend-mode:normal;opacity:.95}
+  .kopf{max-width:1200px;margin:0 auto;display:flex;align-items:center;gap:12px;padding:10px 16px calc(10px) 16px}
+  .kopf .titel{flex:1;min-width:0}
+  .kopf h1{margin:0;font-size:18px;font-weight:700;letter-spacing:.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .kopf .verein{font-size:12.5px;opacity:.85;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .ball{width:34px;height:34px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#e9ff6b,#c9e03a 60%,#a9c21f);position:relative;flex:none;box-shadow:inset 0 0 0 2px rgba(255,255,255,.35)}
+  .ball:before,.ball:after{content:"";position:absolute;inset:4px -10px;border:2px solid #fff;border-radius:50%;opacity:.9}
+  .ball:before{left:-22px;right:18px}.ball:after{left:18px;right:-22px}
+  .ball{overflow:hidden}
+  .wer{font-size:13px;text-align:right;line-height:1.2}
+  .wer .kurz{display:none}
+  .wer button{background:rgba(255,255,255,.15);border:1px solid rgba(255,255,255,.35);color:#fff;border-radius:999px;padding:6px 12px;cursor:pointer;white-space:nowrap}
+  nav.tabs{max-width:1200px;margin:0 auto;display:flex;gap:4px;padding:0 12px;overflow-x:auto;scrollbar-width:none}
+  nav.tabs a{color:#fff;text-decoration:none;opacity:.8;padding:9px 12px 10px;border-bottom:3px solid transparent;white-space:nowrap;font-size:15px}
+  nav.tabs a.on{opacity:1;border-bottom-color:#fff;font-weight:600}
+  .demo{background:#FFF7E0;color:#6B4E00;font-size:13px;text-align:center;padding:6px 12px;border-bottom:1px solid #F1E0A8}
+  main{max-width:1200px;margin:0 auto;padding:16px 16px 80px}
+  h2{color:var(--dunkel);font-size:22px;margin:8px 0 12px}
+  h3{color:var(--dunkel);font-size:17px;margin:20px 0 8px}
+  .muted{color:var(--grau)}
+  .klein{font-size:13px}
+  .karte{background:var(--weiss);border:1px solid var(--linie);border-radius:var(--r);padding:16px;margin-bottom:12px}
+  .grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(260px,1fr));gap:12px}
+  .komp{display:flex;flex-direction:column;gap:8px;cursor:pointer;transition:box-shadow .15s}
+  .komp:hover{box-shadow:0 4px 14px rgba(7,77,149,.12)}
+  .komp .n{font-size:19px;font-weight:700;color:var(--dunkel)}
+  .badge{display:inline-block;font-size:12px;font-weight:600;border-radius:999px;padding:3px 9px;background:var(--hell);color:var(--dunkel)}
+  .badge.offen{background:#E6F4EA;color:var(--gruen)}
+  .badge.los{background:#E8F1FA;color:var(--blau)}
+  .badge.warn{background:#FFF2DB;color:var(--orange)}
+  .badge.rot{background:#FDE7E7;color:var(--rot)}
+  .zeile{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+  .spacer{flex:1}
+  .btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;border:1px solid var(--blau);background:var(--blau);color:#fff;border-radius:10px;padding:10px 16px;font-weight:600;cursor:pointer;text-decoration:none;min-height:42px}
+  .btn:hover{background:var(--dunkel);border-color:var(--dunkel)}
+  .btn.zweit{background:#fff;color:var(--blau)}
+  .btn.zweit:hover{background:var(--hell)}
+  .btn.klein{min-height:34px;padding:6px 12px;font-size:14px}
+  .btn.rot{background:#fff;color:var(--rot);border-color:#E4A3A3}
+  .btn[disabled]{opacity:.45;cursor:not-allowed}
+  .unter{display:flex;gap:4px;border-bottom:1px solid var(--linie);margin:4px 0 14px;overflow-x:auto}
+  .unter button{background:none;border:0;border-bottom:3px solid transparent;padding:10px 12px;cursor:pointer;color:var(--grau);font-weight:600;white-space:nowrap}
+  .unter button.on{color:var(--dunkel);border-bottom-color:var(--blau)}
+  table.liste{width:100%;border-collapse:collapse;background:#fff;border:1px solid var(--linie);border-radius:var(--r);overflow:hidden}
+  table.liste th,table.liste td{padding:10px 12px;text-align:left;border-bottom:1px solid #EEF0F3;font-size:15px}
+  table.liste th{background:#F7F9FC;color:var(--grau);font-size:12.5px;text-transform:uppercase;letter-spacing:.4px}
+  table.liste tr:last-child td{border-bottom:0}
+  td.r,th.r{text-align:right}
+  .ich{background:#F0F7FF}
+  /* Tableau */
+  .tableau{display:flex;gap:16px;overflow-x:auto;padding:4px 2px 12px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+  .runde{flex:0 0 250px;display:flex;flex-direction:column;scroll-snap-align:start}
+  .runde .rk{font-size:13px;font-weight:700;color:var(--dunkel);text-transform:uppercase;letter-spacing:.5px;margin-bottom:2px}
+  .runde .rf{font-size:12px;color:var(--grau);margin-bottom:8px}
+  .runde .spiele{flex:1;display:flex;flex-direction:column;justify-content:space-around;gap:10px}
+  .spiel{background:#fff;border:1px solid var(--linie);border-radius:10px;overflow:hidden;cursor:pointer;position:relative}
+  .spiel:hover{border-color:var(--blau)}
+  .spiel.meins{border:2px solid var(--blau)}
+  .spiel .sp{display:flex;align-items:center;gap:6px;padding:7px 10px;font-size:14px;min-height:34px}
+  .spiel .sp + .sp{border-top:1px solid #EEF0F3}
+  .spiel .sp .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .spiel .sp.sieger .nm{font-weight:700}
+  .spiel .sp.leer .nm{color:#9AA1AB;font-style:italic}
+  .spiel .sp .lk{font-size:11.5px;color:var(--grau)}
+  .spiel .sp .s{font-variant-numeric:tabular-nums;font-size:13.5px;display:flex;gap:6px}
+  .spiel .sp .s b{min-width:14px;text-align:center;font-weight:500}
+  .spiel .sp.sieger .s b.g{font-weight:700}
+  .seed{font-size:11px;font-weight:700;color:#fff;background:var(--blau);border-radius:4px;padding:1px 5px}
+  .spiel .status{font-size:11.5px;font-weight:700;padding:3px 10px;border-top:1px solid #EEF0F3}
+  .spiel .status.pend{background:#FFF2DB;color:var(--orange)}
+  .spiel.bye{opacity:.7}
+  .hinweis{background:var(--hell);border-radius:10px;padding:10px 12px;font-size:14px;color:var(--dunkel);margin:8px 0 12px}
+  /* Dialog */
+  .overlay{position:fixed;inset:0;background:rgba(10,25,45,.45);display:flex;align-items:flex-end;justify-content:center;z-index:50}
+  .dialog{background:#fff;width:100%;max-width:520px;max-height:92vh;overflow:auto;border-radius:16px 16px 0 0;padding:18px 18px calc(18px + env(safe-area-inset-bottom))}
+  @media(min-width:700px){.overlay{align-items:center}.dialog{border-radius:16px}}
+  .dialog h3{margin-top:0}
+  .feld{margin:12px 0}
+  .feld label{display:block;font-size:13px;font-weight:600;color:var(--grau);margin-bottom:5px}
+  .feld input,.feld select,.feld textarea{width:100%;border:1px solid var(--linie);border-radius:10px;padding:11px 12px;background:#fff;font-size:16px}
+  .feld input:focus,.feld select:focus,.feld textarea:focus{outline:2px solid var(--blau);outline-offset:-1px;border-color:var(--blau)}
+  .vorschlaege{border:1px solid var(--linie);border-radius:10px;margin-top:6px;overflow:hidden}
+  .vorschlaege button{display:flex;width:100%;text-align:left;border:0;background:#fff;padding:11px 12px;cursor:pointer;border-bottom:1px solid #EEF0F3;gap:8px}
+  .vorschlaege button:last-child{border-bottom:0}
+  .vorschlaege button:hover,.vorschlaege button:focus{background:var(--hell)}
+  .gewaehlt{display:flex;align-items:center;gap:10px;background:var(--hell);border-radius:10px;padding:10px 12px}
+  .check{display:flex;gap:10px;align-items:flex-start;font-size:14px;margin:14px 0}
+  .check input{width:20px;height:20px;margin-top:1px;flex:none}
+  .fehler{color:var(--rot);font-size:14px;margin:8px 0}
+  .ok{color:var(--gruen);font-size:14px;margin:8px 0}
+  .knoepfe{display:flex;gap:8px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}
+  .saetze{display:grid;grid-template-columns:1fr 64px 64px 64px;gap:6px;align-items:center}
+  .saetze input{width:100%;text-align:center;border:1px solid var(--linie);border-radius:8px;padding:10px 4px;font-size:17px}
+  .saetze .kopfz{font-size:12px;color:var(--grau);text-align:center}
+  .saetze .nm{font-weight:600;font-size:14.5px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:#1F2937;color:#fff;padding:10px 16px;border-radius:10px;z-index:60;font-size:14.5px;box-shadow:0 6px 20px rgba(0,0,0,.25)}
+  .leer-hinweis{color:var(--grau);text-align:center;padding:28px 12px}
+  .admin-k{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
+  textarea.csv{font-family:ui-monospace,Menlo,monospace;font-size:13px;min-height:130px}
+  .kontakt{display:flex;gap:8px;flex-wrap:wrap;margin-top:6px}
+  @media(max-width:600px){
+    main{padding:12px 12px 80px}
+    .kopf h1{font-size:16px}
+    .runde{flex-basis:82vw}
+    .wer .name{display:none}.wer .kurz{display:inline}
+    table.liste th.opt,table.liste td.opt{display:none}
+  }
+</style>
+</head>
+<body>
+<header>
+  <div class="kopf">
+    <div class="ball" aria-hidden="true"></div>
+    <div class="titel">
+      <h1>Clubmeisterschaft 2027</h1>
+      <div class="verein">SV Weißblau-Allianz München e.V. · Tennis</div>
+    </div>
+    <div class="wer" id="wer"></div>
+  </div>
+  <nav class="tabs" id="nav"></nav>
+  <div class="raute" aria-hidden="true"></div>
+</header>
+<div class="demo">Prototyp mit Testdaten. Alle Namen sind erfunden, Eingaben bleiben nur auf diesem Gerät.</div>
+<main id="app"></main>
+
+<script>
+"use strict";
+/* ============================================================
+   Clubmeisterschaft – Prototyp (Demo-Modus, Daten in localStorage)
+   ============================================================ */
+const JAHR = 2027;
+const KEY = "cm-demo-v1";
+const $ = (s, el = document) => el.querySelector(s);
+const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const fmtDatum = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}.${m}.${y}`; };
+const fmtLK = lk => "LK " + (Math.round(lk * 10) / 10).toFixed(1).replace(".", ",");
+
+/* ---------- Zufall (mit Saat, damit Auslosung belegbar ist) ---------- */
+function rng(seed) { let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+function mischen(arr, r) { const a = arr.slice(); for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+
+/* ---------- Testdaten ---------- */
+function testMitglieder() {
+  const r = rng(4711);
+  const herren = [
+    ["Andreas","Huber"],["Thomas","Maier"],["Michael","Bauer"],["Stefan","Wagner"],["Christian","Schmid"],["Markus","Gruber"],
+    ["Florian","Hofmann"],["Tobias","Brandl"],["Matthias","Lechner"],["Johannes","Wimmer"],["Martin","Steiner"],["Peter","Fischer"],
+    ["Daniel","Kerscher"],["Alexander","Moser"],["Sebastian","Leitner"],["Benedikt","Obermeier"],["Maximilian","Riedl"],["Georg","Pichler"],
+    ["Wolfgang","Strobl"],["Klaus","Eder"],["Robert","Zehetmair"],["Philipp","Dietl"],["Jonas","Kaiser"],["Felix","Seidl"],
+    ["Lukas","Hartl"],["Bernhard","Aigner"],["Frank","Holzer"],["Norbert","Rieder"],["Ulrich","Baumgartner"],["Hans","Sedlmeier"]
+  ];
+  const damen = [
+    ["Anna","Berger"],["Julia","Winkler"],["Katharina","Mayr"],["Sabine","Reiter"],["Claudia","Lang"],["Lisa","Kraus"],
+    ["Stefanie","Bichler"],["Monika","Haas"],["Theresa","Zimmermann"],["Sophie","Weber"]
+  ];
+  const jahre = [1968,1971,1975,1979,1982,1984,1986,1988,1990,1993,1996,1999,2002,2005];
+  const out = []; let nr = 1001;
+  const mk = ([vn, nn], g, i) => {
+    const y = jahre[(i * 7 + (g === "w" ? 3 : 0)) % jahre.length] - (i % 3);
+    const m = 1 + Math.floor(r() * 12), d = 1 + Math.floor(r() * 28);
+    const lk = Math.round((4 + r() * 21) * 10) / 10;
+    return { id: "m" + nr, nr: String(nr++), vn, nn, g, geb: `${y}-${String(m).padStart(2, "0")}-${String(d).padStart(2, "0")}`, lk: i % 9 === 8 ? 25 : lk };
+  };
+  herren.forEach((p, i) => out.push(mk(p, "m", i)));
+  damen.forEach((p, i) => out.push(mk(p, "w", i)));
+  return out;
+}
+function startZustand() {
+  const members = testMitglieder();
+  const alt = a => members.filter(m => alter(m) >= a);
+  const s = {
+    members,
+    comps: [
+      { id: "h", name: "Herren", g: "m", minAge: 0, status: "anmeldung", mtb: true, trost: true, meldeschluss: `${JAHR}-05-15`, regs: [], draw: null, res: {} },
+      { id: "h40", name: "Herren 40", g: "m", minAge: 40, status: "anmeldung", mtb: true, trost: true, meldeschluss: `${JAHR}-05-15`, regs: [], draw: null, res: {} },
+      { id: "d", name: "Damen", g: "w", minAge: 0, status: "anmeldung", mtb: true, trost: true, meldeschluss: `${JAHR}-05-15`, regs: [], draw: null, res: {} },
+      { id: "h50", name: "Herren 50", g: "m", minAge: 50, status: "anmeldung", mtb: true, trost: true, meldeschluss: `${JAHR}-05-15`, regs: [], draw: null, res: {} }
+    ],
+    me: null, admin: false, versuche: {}, sperre: {}
+  };
+  const reg = (c, m, i) => c.regs.push({ mid: m.id, phone: "+49 170 " + String(1000000 + i * 7919).slice(0, 7), ts: Date.now() - i * 3600e3 });
+  const herren = members.filter(m => m.g === "m");
+  herren.slice(0, 14).forEach((m, i) => reg(s.comps[0], m, i));
+  alt(40).filter(m => m.g === "m").slice(0, 11).forEach((m, i) => reg(s.comps[1], m, i));
+  members.filter(m => m.g === "w").slice(0, 6).forEach((m, i) => reg(s.comps[2], m, i));
+  alt(50).filter(m => m.g === "m").slice(0, 4).forEach((m, i) => reg(s.comps[3], m, i));
+  // Herren 40: bereits ausgelost, mit ein paar Ergebnissen
+  const c = s.comps[1];
+  c.draw = auslosen(c, members, 20270601); c.status = "ausgelost";
+  const b = baue(c, members);
+  let n = 0;
+  for (const m of b.main[0]) {
+    if (m.a && m.b && n < 4) {
+      const w = (n % 2) + 1;
+      c.res[m.id] = { s: w === 1 ? [[6, 3], [4, 6], [10, 7]] : [[2, 6], [3, 6]], w, by: w === 1 ? m.a : m.b, at: n === 3 ? Date.now() - 3 * 3600e3 : Date.now() - 86400e3 * (5 - n), ok: n !== 3 };
+      n++;
+    }
+  }
+  // ein Viertelfinale ist schon gespielt, aber noch nicht bestätigt
+  const vf = baue(c, members).main[1].find(m => m.a && m.b);
+  if (vf) c.res[vf.id] = { s: [[7, 5], [6, 2]], w: 1, by: vf.b, at: Date.now() - 5 * 3600e3, ok: false };
+  return s;
+}
+
+/* ---------- Speicher ---------- */
+let S;
+function laden() { try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; } if (!S || !S.members) { S = startZustand(); speichern(); }
+  // Unbestätigte Ergebnisse gelten nach 48 Stunden automatisch
+  for (const c of S.comps) for (const r of Object.values(c.res || {})) if (!r.ok && Date.now() - r.at > 48 * 3600e3) r.ok = true;
+}
+function speichern() { localStorage.setItem(KEY, JSON.stringify(S)); }
+
+/* ---------- Hilfen ---------- */
+const mitglied = id => S.members.find(m => m.id === id);
+const nameVon = id => { const m = mitglied(id); return m ? `${m.vn} ${m.nn}` : "?"; };
+function alter(m) { return JAHR - Number(m.geb.slice(0, 4)); }
+function berechtigt(c, m) { return (c.g === "x" || m.g === c.g) && alter(m) >= c.minAge; }
+const komp = id => S.comps.find(c => c.id === id);
+
+/* ---------- Auslosung ---------- */
+function setzOrdnung(size) { let o = [1, 2]; while (o.length < size) { const L = o.length * 2; o = o.flatMap(x => [x, L + 1 - x]); } return o; }
+function anzahlGesetzte(n) { return n <= 4 ? 1 : n <= 8 ? 2 : n <= 16 ? 4 : n <= 32 ? 8 : 16; }
+function auslosen(c, members, saat) {
+  const r = rng(saat);
+  const spieler = mischen(c.regs.map(x => members.find(m => m.id === x.mid)), r).sort((a, b) => a.lk - b.lk);
+  const n = spieler.length;
+  const size = Math.max(4, 2 ** Math.ceil(Math.log2(Math.max(n, 2))));
+  const S_ = Math.min(anzahlGesetzte(n), n);
+  const nachNr = {}; // Setznummer -> Spieler-ID
+  spieler.slice(0, S_).forEach((p, i) => nachNr[i + 1] = p.id);
+  // Gesetzte 3/4, 5-8, 9-16 innerhalb ihrer Gruppe zufällig verteilen
+  for (const [lo, hi] of [[3, 4], [5, 8], [9, 16]]) {
+    if (S_ < lo) break;
+    const nrs = []; for (let k = lo; k <= Math.min(hi, S_); k++) nrs.push(k);
+    const ids = mischen(nrs.map(k => nachNr[k]), r);
+    nrs.forEach((k, i) => nachNr[k] = ids[i]);
+  }
+  mischen(spieler.slice(S_), r).forEach((p, i) => nachNr[S_ + 1 + i] = p.id);
+  const ordnung = setzOrdnung(size);
+  const slots = ordnung.map(k => k <= n ? nachNr[k] : null);
+  const seeds = {}; spieler.slice(0, S_).forEach((p, i) => seeds[p.id] = i + 1);
+  return { size, slots, seeds, saat, at: Date.now(), lkStand: Object.fromEntries(spieler.map(p => [p.id, p.lk])) };
+}
+
+/* ---------- Tableau berechnen ----------
+   Teilnehmer: Spieler-ID | null (Freilos, endgültig) | undefined (noch offen) */
+function spiel(id, a, b, res) {
+  const m = { id, a, b, res: res || null, sieger: undefined, verlierer: undefined, freilos: false };
+  if (a === undefined || b === undefined) return m;
+  if (a === null && b === null) { m.sieger = null; m.verlierer = null; m.freilos = true; return m; }
+  if (a === null) { m.sieger = b; m.verlierer = null; m.freilos = true; return m; }
+  if (b === null) { m.sieger = a; m.verlierer = null; m.freilos = true; return m; }
+  if (res) { m.sieger = res.w === 1 ? a : b; m.verlierer = res.wo ? null : (res.w === 1 ? b : a); m.loserWo = !!res.wo; m.echterVerlierer = res.w === 1 ? b : a; }
+  return m;
+}
+function feld(prefix, teilnehmer, res) {
+  const runden = []; let t = teilnehmer.slice(); let r = 0;
+  while (t.length >= 2) {
+    const arr = [];
+    for (let i = 0; i < t.length / 2; i++) { const id = `${prefix}-${r}-${i}`; arr.push(spiel(id, t[2 * i], t[2 * i + 1], res[id])); }
+    runden.push(arr); t = arr.map(m => m.sieger); r++;
+  }
+  return runden;
+}
+function baue(c, members) {
+  const d = c.draw; if (!d) return null;
+  const main = feld("H", d.slots, c.res);
+  let trost = [];
+  if (c.trost && main.length >= 2) {
+    const ein = main[0].map((m, i) => {
+      if (m.a === null && m.b === null) return null;
+      if (m.a && m.b) return m.sieger === undefined ? undefined : m.verlierer; // w.o.-Verlierer: null
+      // Freilos in Runde 1: wer sein erstes echtes Spiel verliert, kommt nach
+      const p = m.a || m.b; const m2 = main[1][i >> 1];
+      if (m2.sieger === undefined) return undefined;
+      if (m2.freilos) return null;
+      if (m2.sieger === p) return null;
+      return m2.loserWo ? null : p;
+    });
+    trost = feld("T", ein, c.res);
+  }
+  return { main, trost };
+}
+function rundenName(i, anzahl, trost) {
+  const rest = anzahl - i; const p = trost ? "Trost-" : "";
+  if (rest === 1) return p + "Finale"; if (rest === 2) return p + "Halbfinale"; if (rest === 3) return p + "Viertelfinale"; if (rest === 4) return p + "Achtelfinale";
+  return p + "Runde " + (i + 1);
+}
+function rundenFrist(i, trost) { const d = new Date(Date.UTC(JAHR, 5, 1 + 14 * (i + 1) + (trost ? 7 : 0))); return d.toISOString().slice(0, 10); }
+function alleSpiele(b) { return [...b.main.flat(), ...b.trost.flat()]; }
+function findeSpiel(c, id) { const b = baue(c, S.members); return b ? alleSpiele(b).find(m => m.id === id) : null; }
+
+/* ---------- Routing ---------- */
+function route() { const h = location.hash.replace(/^#\/?/, "").split("/"); return { seite: h[0] || "", id: h[1], sub: h[2] }; }
+window.addEventListener("hashchange", render);
+
+function render() {
+  const r = route();
+  renderKopf(r);
+  const app = $("#app");
+  if (r.seite === "k" && komp(r.id)) app.innerHTML = seiteKomp(komp(r.id), r.sub || "");
+  else if (r.seite === "meine") app.innerHTML = seiteMeine();
+  else if (r.seite === "admin") app.innerHTML = S.admin ? seiteAdmin() : `<div class="karte"><h2>Turnierleitung</h2><p>Dieser Bereich ist nur für Admins.</p><button class="btn" data-a="adminLogin">Als Admin anmelden</button></div>`;
+  else app.innerHTML = seiteStart();
+  window.scrollTo({ top: 0 });
+}
+function renderKopf(r) {
+  const nav = [["", "Konkurrenzen"], ["meine", "Meine Spiele"], ["admin", "Turnierleitung"]];
+  $("#nav").innerHTML = nav.map(([h, t]) => `<a href="#/${h}" class="${(r.seite === h || (h === "" && r.seite === "k")) ? "on" : ""}">${t}</a>`).join("");
+  $("#wer").innerHTML = S.me
+    ? `<button data-a="ichMenue"><span class="name">${esc(nameVon(S.me))}${S.admin ? " · Admin" : ""}</span><span class="kurz">${esc(mitglied(S.me).vn)}</span> ▾</button>`
+    : `<button data-a="login">Einloggen</button>`;
+}
+
+/* ---------- Seiten ---------- */
+function statusBadge(c) {
+  if (c.status === "anmeldung") return `<span class="badge offen">Anmeldung offen bis ${fmtDatum(c.meldeschluss)}</span>`;
+  return `<span class="badge los">Ausgelost · läuft</span>`;
+}
+function seiteStart() {
+  const meine = S.me ? S.comps.filter(c => c.regs.some(x => x.mid === S.me)) : [];
+  return `
+    <h2>Konkurrenzen</h2>
+    <p class="muted" style="margin-top:-4px">Wähle eine Konkurrenz, um dich anzumelden oder Tableau und Ergebnisse zu sehen.</p>
+    <div class="grid">
+      ${S.comps.map(c => {
+        const ich = S.me && c.regs.some(x => x.mid === S.me);
+        const b = c.draw ? baue(c, S.members) : null;
+        const fertig = b ? alleSpiele(b).filter(m => m.a && m.b && m.res).length : 0;
+        return `<div class="karte komp" data-a="oeffne" data-id="${c.id}">
+          <div class="zeile"><span class="n">${esc(c.name)}</span><span class="spacer"></span>${ich ? `<span class="badge">angemeldet</span>` : ""}</div>
+          <div>${statusBadge(c)}</div>
+          <div class="muted klein">${c.regs.length} Teilnehmer · ${c.minAge ? `ab Jahrgang ${JAHR - c.minAge} und älter` : "alle Jahrgänge"}${c.trost ? " · mit Trostrunde" : ""}</div>
+          ${b ? `<div class="muted klein">${fertig} Spiele gespielt</div>` : ""}
+          <div class="zeile" style="margin-top:4px">
+            ${c.status === "anmeldung" && !ich ? `<button class="btn klein" data-a="anmelden" data-id="${c.id}">Jetzt anmelden</button>` : ""}
+            <button class="btn zweit klein" data-a="oeffne" data-id="${c.id}">${c.draw ? "Tableau ansehen" : "Teilnehmer ansehen"}</button>
+          </div>
+        </div>`;
+      }).join("")}
+    </div>
+    ${meine.length ? "" : `<div class="hinweis" style="margin-top:16px">So geht's: Konkurrenz wählen, die ersten Buchstaben deines Namens tippen, mit Geburtsdatum bestätigen. Das Ergebnis tragen später nur die beiden Spieler einer Partie ein.</div>`}
+  `;
+}
+function seiteKomp(c, sub) {
+  const b = c.draw ? baue(c, S.members) : null;
+  const tabs = b ? [["haupt", "Hauptfeld"], ...(c.trost ? [["trost", "Trostrunde"]] : []), ["teilnehmer", `Teilnehmer (${c.regs.length})`]] : [["teilnehmer", `Teilnehmer (${c.regs.length})`]];
+  if (!tabs.some(t => t[0] === sub)) sub = tabs[0][0];
+  const ich = S.me && c.regs.some(x => x.mid === S.me);
+  let inhalt = "";
+  if (sub === "teilnehmer") inhalt = teilnehmerListe(c);
+  else if (sub === "haupt") inhalt = tableauHtml(c, b.main, false);
+  else inhalt = `<div class="hinweis">Alle Verlierer der ersten Runde spielen hier weiter, ohne neue Auslosung: Verlierer von Spiel 1 gegen Verlierer von Spiel 2 und so weiter. Wer nach einem Freilos sein erstes Spiel verliert, rückt nach.</div>` + tableauHtml(c, b.trost, true);
+  return `
+    <div class="zeile"><a href="#/" class="klein">← Alle Konkurrenzen</a></div>
+    <div class="zeile" style="margin-top:6px"><h2 style="margin:6px 0">${esc(c.name)}</h2><span class="spacer"></span>
+      ${c.status === "anmeldung" && !ich ? `<button class="btn" data-a="anmelden" data-id="${c.id}">Jetzt anmelden</button>` : ""}
+      ${c.status === "anmeldung" && ich ? `<button class="btn zweit klein" data-a="abmelden" data-id="${c.id}">Abmelden</button>` : ""}
+    </div>
+    <div style="margin-bottom:6px">${statusBadge(c)} ${c.mtb ? `<span class="badge">3. Satz: Match-Tiebreak</span>` : ""}</div>
+    <div class="unter">${tabs.map(([k, t]) => `<button class="${k === sub ? "on" : ""}" data-a="sub" data-id="${c.id}" data-sub="${k}">${t}</button>`).join("")}</div>
+    ${inhalt}`;
+}
+function teilnehmerListe(c) {
+  if (!c.regs.length) return `<div class="leer-hinweis">Noch keine Anmeldungen.</div>`;
+  const lk = id => c.draw?.lkStand?.[id] ?? mitglied(id).lk;
+  const liste = c.regs.map(x => x.mid).sort((a, b) => lk(a) - lk(b));
+  return `<table class="liste"><thead><tr><th>#</th><th>Name</th><th class="r">LK</th>${c.draw ? `<th class="r">Setzung</th>` : `<th class="r opt">Gemeldet</th>`}</tr></thead><tbody>
+    ${liste.map((id, i) => { const reg = c.regs.find(x => x.mid === id); return `<tr class="${id === S.me ? "ich" : ""}"><td class="muted">${i + 1}</td><td>${esc(nameVon(id))}</td><td class="r">${fmtLK(lk(id)).replace("LK ", "")}</td>${c.draw ? `<td class="r">${c.draw.seeds[id] ? `<span class="seed">${c.draw.seeds[id]}</span>` : ""}</td>` : `<td class="r opt muted klein">${fmtDatum(new Date(reg.ts).toISOString())}</td>`}</tr>`; }).join("")}
+  </tbody></table>
+  <p class="muted klein">Sortiert nach Leistungsklasse (niedrigere LK = stärker). ${c.draw ? "LK-Stand zum Zeitpunkt der Auslosung." : `Ausgelost wird nach Meldeschluss am ${fmtDatum(c.meldeschluss)}.`}</p>`;
+}
+function spielerZeile(c, m, wer, seite) {
+  const id = m[wer];
+  if (id === undefined) return `<div class="sp leer"><span class="nm">noch offen</span></div>`;
+  if (id === null) return `<div class="sp leer"><span class="nm">Freilos</span></div>`;
+  const seed = c.draw.seeds[id];
+  const sieger = m.sieger === id && !m.freilos;
+  const saetze = m.res && !m.freilos ? m.res.s.map(([x, y]) => { const v = seite === 1 ? x : y, o = seite === 1 ? y : x; return `<b class="${v > o ? "g" : ""}">${v}</b>`; }).join("") : "";
+  return `<div class="sp ${sieger ? "sieger" : ""}">${seed ? `<span class="seed">${seed}</span>` : ""}<span class="nm">${esc(nameVon(id))}</span><span class="lk">${fmtLK(c.draw.lkStand[id] ?? mitglied(id).lk).replace("LK ", "")}</span><span class="s">${saetze}${m.res?.wo && m.sieger !== id ? `<b>w.o.</b>` : ""}${m.res?.aufg && m.sieger !== id ? `<b>Aufg.</b>` : ""}</span></div>`;
+}
+function tableauHtml(c, runden, trost) {
+  if (!runden.length) return `<div class="leer-hinweis">Zu wenige Spieler für eine Trostrunde.</div>`;
+  return `<div class="tableau">${runden.map((r, i) => `
+    <div class="runde">
+      <div class="rk">${rundenName(i, runden.length, trost)}</div>
+      <div class="rf">spielen bis ${fmtDatum(rundenFrist(i, trost))}</div>
+      <div class="spiele">${r.map((m, j) => {
+        const meins = S.me && (m.a === S.me || m.b === S.me);
+        const status = !m.freilos && m.res && !m.res.ok ? `<div class="status pend">unbestätigt</div>` : "";
+        return `<div class="spiel ${meins ? "meins" : ""} ${m.freilos ? "bye" : ""}" data-a="spiel" data-id="${c.id}" data-m="${m.id}">${spielerZeile(c, m, "a", 1)}${spielerZeile(c, m, "b", 2)}${status}</div>`;
+      }).join("")}</div>
+    </div>`).join("")}</div>
+    <p class="muted klein">Tippe auf ein Spiel für Details${S.me ? ", eigene Spiele sind blau umrandet" : ""}. Auf dem Handy seitlich wischen für die nächsten Runden.</p>`;
+}
+function seiteMeine() {
+  if (!S.me) return `<div class="karte"><h2>Meine Spiele</h2><p>Logge dich mit deinem Namen und Geburtsdatum ein, um deine Spiele und Gegner zu sehen.</p><button class="btn" data-a="login">Einloggen</button></div>`;
+  const items = [];
+  for (const c of S.comps) {
+    const reg = c.regs.find(x => x.mid === S.me); if (!reg) continue;
+    if (!c.draw) { items.push(`<div class="karte"><div class="zeile"><b>${esc(c.name)}</b><span class="spacer"></span><span class="badge offen">angemeldet</span></div><p class="muted klein">Auslosung nach Meldeschluss am ${fmtDatum(c.meldeschluss)}.</p></div>`); continue; }
+    const b = baue(c, S.members);
+    for (const [runden, trost] of [[b.main, false], [b.trost, true]]) runden.forEach((r, i) => r.forEach(m => {
+      if ((m.a === S.me || m.b === S.me) && !m.freilos) {
+        const geg = m.a === S.me ? m.b : m.a;
+        let st = "";
+        if (!m.res) st = geg ? `<span class="badge warn">offen · bis ${fmtDatum(rundenFrist(i, trost))}</span>` : `<span class="badge">Gegner steht noch nicht fest</span>`;
+        else if (!m.res.ok) st = m.res.by === S.me ? `<span class="badge warn">wartet auf Bestätigung</span>` : `<span class="badge rot">bitte bestätigen</span>`;
+        else st = m.sieger === S.me ? `<span class="badge offen">gewonnen</span>` : `<span class="badge">verloren</span>`;
+        items.push(`<div class="karte" data-a="spiel" data-id="${c.id}" data-m="${m.id}" style="cursor:pointer">
+          <div class="zeile"><b>${esc(c.name)}</b><span class="muted klein">· ${rundenName(i, runden.length, trost)}</span><span class="spacer"></span>${st}</div>
+          <div style="margin-top:6px">gegen <b>${geg ? esc(nameVon(geg)) : "noch offen"}</b>${m.res ? ` · ${ergebnisText(m)}` : ""}</div></div>`);
+      }
+    }));
+  }
+  return `<h2>Meine Spiele</h2>${items.join("") || `<div class="leer-hinweis">Du bist noch für keine Konkurrenz angemeldet.</div>`}`;
+}
+function ergebnisText(m) { if (!m.res) return ""; const t = m.res.s.map(([x, y]) => `${x}:${y}`).join(", "); return (t || "") + (m.res.wo ? " (w.o.)" : "") + (m.res.aufg ? " (Aufgabe)" : ""); }
+
+/* ---------- Admin ---------- */
+let adminVorschau = {}; // compId -> draw (Vorschau, noch nicht veröffentlicht)
+function seiteAdmin() {
+  return `
+    <h2>Turnierleitung</h2>
+    ${S.comps.map(c => {
+      const offen = c.draw ? alleSpiele(baue(c, S.members)).filter(m => m.res && !m.res.ok).length : 0;
+      const v = adminVorschau[c.id];
+      return `<div class="karte">
+        <div class="admin-k"><b style="font-size:18px;color:var(--dunkel)">${esc(c.name)}</b>${statusBadge(c)}${offen ? `<span class="badge warn">${offen} unbestätigt</span>` : ""}<span class="spacer"></span>
+          <button class="btn zweit klein" data-a="kompBearbeiten" data-id="${c.id}">Einstellungen</button>
+          <button class="btn zweit klein" data-a="nachmelden" data-id="${c.id}">Spieler nachmelden</button></div>
+        <p class="muted klein">${c.regs.length} Teilnehmer · ${c.g === "m" ? "Herren" : c.g === "w" ? "Damen" : "offen"} · ${c.minAge ? `ab ${c.minAge} Jahren` : "ohne Altersgrenze"} · Meldeschluss ${fmtDatum(c.meldeschluss)} · Trostrunde ${c.trost ? "an" : "aus"} · Gesetzte: ${Math.min(anzahlGesetzte(c.regs.length), c.regs.length)}</p>
+        ${c.status === "anmeldung" ? (v ? `
+          <div class="hinweis">Vorschau der Auslosung (Zufallswert ${v.saat}). Noch nicht sichtbar für Spieler.</div>
+          ${tableauHtml({ ...c, draw: v }, feld("H", v.slots, {}), false)}
+          <div class="zeile"><button class="btn" data-a="veroeffentlichen" data-id="${c.id}">Auslosung veröffentlichen</button><button class="btn zweit" data-a="vorschau" data-id="${c.id}">Neu losen</button><button class="btn zweit" data-a="vorschauWeg" data-id="${c.id}">Verwerfen</button></div>`
+          : `<button class="btn" data-a="vorschau" data-id="${c.id}" ${c.regs.length < 2 ? "disabled" : ""}>Auslosung vorbereiten</button>`)
+          : `<div class="zeile"><a class="btn zweit klein" href="#/k/${c.id}/haupt">Tableau öffnen</a><button class="btn rot klein" data-a="zuruecknehmen" data-id="${c.id}">Auslosung zurücknehmen</button></div>`}
+      </div>`;
+    }).join("")}
+    <div class="zeile"><button class="btn zweit" data-a="neueKomp">+ Neue Konkurrenz</button></div>
+
+    <h3>Mitglieder- und LK-Liste importieren</h3>
+    <div class="karte">
+      <p class="klein" style="margin-top:0">Aktuell ${S.members.length} Mitglieder geladen. Später: Export aus Tennis04 bzw. Mitgliederverwaltung und LK-Vereinsübersicht aus nuLiga. Format (Semikolon getrennt):</p>
+      <div class="feld"><textarea class="csv" id="csv">Mitgliedsnummer;Nachname;Vorname;Geburtsdatum;Geschlecht;LK
+2001;Muster;Max;14.03.1981;m;13,4
+2002;Beispiel;Eva;02.11.1990;w;18,0</textarea></div>
+      <div class="zeile"><button class="btn zweit" data-a="import">Hinzufügen / aktualisieren</button><span class="muted klein">Gleiche Mitgliedsnummer wird überschrieben.</span></div>
+      <div id="importMeldung"></div>
+    </div>
+
+    <h3>Demo</h3>
+    <div class="karte zeile"><span class="klein">Testdaten auf den Anfangszustand zurücksetzen.</span><span class="spacer"></span><button class="btn rot klein" data-a="reset">Zurücksetzen</button></div>`;
+}
+
+/* ---------- Dialoge ---------- */
+let dialogZu = null;
+function dialog(html, onMount) {
+  schliessen();
+  const o = document.createElement("div"); o.className = "overlay";
+  o.innerHTML = `<div class="dialog" role="dialog" aria-modal="true">${html}</div>`;
+  o.addEventListener("click", e => { if (e.target === o) schliessen(); });
+  document.body.appendChild(o); dialogZu = o;
+  onMount && onMount(o.firstElementChild);
+  const f = o.querySelector("input:not([type=checkbox]),select"); f && setTimeout(() => f.focus(), 50);
+}
+function schliessen() { if (dialogZu) { dialogZu.remove(); dialogZu = null; } }
+function toast(t) { const d = document.createElement("div"); d.className = "toast"; d.textContent = t; document.body.appendChild(d); setTimeout(() => d.remove(), 2600); }
+function frage(text, jaText, ja) {
+  dialog(`<h3>Bitte bestätigen</h3><p>${text}</p><div class="knoepfe"><button class="btn zweit" data-a="zu">Abbrechen</button><button class="btn" id="ja">${jaText}</button></div>`,
+    d => $("#ja", d).onclick = () => { schliessen(); ja(); });
+}
+
+/* Namenssuche + Geburtsdatum (für Anmeldung und Login) */
+function legitimation({ titel, text, filter, mitTelefon, knopf, fertig }) {
+  let gewaehlt = null;
+  dialog(`<h3>${titel}</h3><p class="muted klein" style="margin-top:-4px">${text}</p>
+    <div id="schritt1">
+      <div class="feld"><label for="such">Dein Name</label><input id="such" autocomplete="off" placeholder="z. B. „Hub“ für Huber"></div>
+      <div id="vor"></div>
+    </div>
+    <div id="schritt2" hidden>
+      <div class="gewaehlt"><span id="gname" style="flex:1;font-weight:600"></span><button class="btn zweit klein" id="anders">ändern</button></div>
+      <div class="feld"><label for="geb">Geburtsdatum (zur Bestätigung, dass du es bist)</label><input id="geb" type="date"></div>
+      <div class="klein"><a href="#" id="demoGeb">Demo: Geburtsdatum aus Testliste einsetzen</a></div>
+      ${mitTelefon ? `<div class="feld"><label for="tel">Handynummer (sehen nur deine Gegner und die Turnierleitung)</label><input id="tel" type="tel" inputmode="tel" placeholder="+49 170 1234567"></div>
+      <label class="check"><input type="checkbox" id="ok"><span>Ich bin einverstanden, dass Name, Altersklasse, LK und Ergebnisse für Vereinsmitglieder in dieser App sichtbar sind und meine Handynummer meinen Gegnern und der Turnierleitung angezeigt wird. Die Handynummer wird nach Saisonende gelöscht. <a href="#" onclick="return false">Datenschutzhinweis</a></span></label>` : ""}
+      <div id="fehl"></div>
+    </div>
+    <div class="knoepfe"><button class="btn zweit" data-a="zu">Abbrechen</button><button class="btn" id="los" disabled>${knopf}</button></div>`,
+    d => {
+      const such = $("#such", d), vor = $("#vor", d), los = $("#los", d);
+      const zeige = () => {
+        const q = such.value.trim().toLowerCase();
+        if (q.length < 2) { vor.innerHTML = q.length ? `<p class="muted klein">Noch ein Buchstabe …</p>` : ""; return; }
+        const treffer = S.members.filter(filter).filter(m => `${m.vn} ${m.nn}`.toLowerCase().includes(q) || `${m.nn} ${m.vn}`.toLowerCase().startsWith(q)).slice(0, 6);
+        vor.innerHTML = treffer.length ? `<div class="vorschlaege">${treffer.map(m => `<button data-id="${m.id}"><span><b>${esc(m.nn)}</b>, ${esc(m.vn)}</span><span class="spacer"></span><span class="muted klein">Nr. ${m.nr}</span></button>`).join("")}</div>`
+          : `<p class="muted klein">Kein passendes Mitglied gefunden. Stimmt die Schreibweise? Sonst bitte an die Turnierleitung wenden.</p>`;
+      };
+      such.addEventListener("input", zeige);
+      vor.addEventListener("click", e => {
+        const b = e.target.closest("button[data-id]"); if (!b) return;
+        gewaehlt = mitglied(b.dataset.id);
+        $("#schritt1", d).hidden = true; $("#schritt2", d).hidden = false;
+        $("#gname", d).textContent = `${gewaehlt.vn} ${gewaehlt.nn}`; los.disabled = false; $("#geb", d).focus();
+      });
+      $("#anders", d).onclick = () => { gewaehlt = null; $("#schritt1", d).hidden = false; $("#schritt2", d).hidden = true; los.disabled = true; such.focus(); };
+      $("#demoGeb", d).onclick = e => { e.preventDefault(); if (gewaehlt) $("#geb", d).value = gewaehlt.geb; };
+      los.onclick = () => {
+        const fehl = $("#fehl", d);
+        const sp = S.sperre[gewaehlt.id];
+        if (sp && sp > Date.now()) { fehl.innerHTML = `<p class="fehler">Zu viele Fehlversuche. Bitte in ${Math.ceil((sp - Date.now()) / 60000)} Minuten erneut versuchen.</p>`; return; }
+        if ($("#geb", d).value !== gewaehlt.geb) {
+          S.versuche[gewaehlt.id] = (S.versuche[gewaehlt.id] || 0) + 1;
+          if (S.versuche[gewaehlt.id] >= 5) { S.sperre[gewaehlt.id] = Date.now() + 15 * 60e3; S.versuche[gewaehlt.id] = 0; }
+          speichern();
+          fehl.innerHTML = `<p class="fehler">Das Geburtsdatum passt nicht zur Mitgliederliste.</p>`; return;
+        }
+        S.versuche[gewaehlt.id] = 0;
+        if (mitTelefon) {
+          const tel = $("#tel", d).value.trim();
+          if (tel.replace(/\D/g, "").length < 8) { fehl.innerHTML = `<p class="fehler">Bitte eine gültige Handynummer angeben.</p>`; return; }
+          if (!$("#ok", d).checked) { fehl.innerHTML = `<p class="fehler">Bitte der Datenverwendung zustimmen.</p>`; return; }
+          fertig(gewaehlt, tel);
+        } else fertig(gewaehlt);
+      };
+    });
+}
+
+/* Ergebnis-Dialog */
+function spielDialog(c, mid) {
+  const m = findeSpiel(c, mid); if (!m) return;
+  const runden = mid.startsWith("H") ? baue(c, S.members).main : baue(c, S.members).trost;
+  const ri = Number(mid.split("-")[1]);
+  const rn = rundenName(ri, runden.length, mid.startsWith("T"));
+  const ichDrin = S.me && (m.a === S.me || m.b === S.me);
+  const beide = m.a && m.b;
+  const kopf = `<h3>${esc(c.name)} · ${rn}</h3>`;
+  if (m.freilos) return dialog(`${kopf}<p>${m.sieger ? `<b>${esc(nameVon(m.sieger))}</b> hat ein Freilos und ist automatisch weiter.` : "Freilos."}</p><div class="knoepfe"><button class="btn" data-a="zu">Schließen</button></div>`);
+  const nA = m.a ? esc(nameVon(m.a)) : "noch offen", nB = m.b ? esc(nameVon(m.b)) : "noch offen";
+  const regA = c.regs.find(x => x.mid === m.a), regB = c.regs.find(x => x.mid === m.b);
+  const kontakt = (ichDrin || S.admin) && beide ? (() => {
+    const geg = S.admin && !ichDrin ? null : (m.a === S.me ? regB : regA);
+    const zeig = r => `<a class="btn zweit klein" href="tel:${r.phone.replace(/\s/g, "")}">📞 ${esc(nameVon(r.mid).split(" ")[0])} anrufen</a><a class="btn zweit klein" href="https://wa.me/${r.phone.replace(/\D/g, "")}" target="_blank" rel="noopener">WhatsApp</a>`;
+    return `<div class="kontakt">${geg ? zeig(geg) : zeig(regA) + zeig(regB)}</div>`;
+  })() : "";
+  const frist = rundenFrist(ri, mid.startsWith("T"));
+  let unten = "";
+  if (!beide) unten = `<p class="muted">Die Paarung steht noch nicht fest.</p>`;
+  else if (m.res && m.res.ok) unten = `<p>Ergebnis: <b>${ergebnisText(m)}</b> für ${esc(nameVon(m.sieger))}. <span class="badge offen">bestätigt</span></p>${S.admin ? `<button class="btn zweit klein" data-a="ergebnisForm">Als Admin korrigieren</button>` : ""}`;
+  else if (m.res && !m.res.ok) {
+    const darfBest = (ichDrin && m.res.by !== S.me) || S.admin;
+    const bis = new Date(m.res.at + 48 * 3600e3);
+    unten = `<p>Eingetragen von ${esc(nameVon(m.res.by))}: <b>${ergebnisText(m)}</b> für ${esc(nameVon(m.sieger))}.</p>
+      <p class="muted klein">Gilt automatisch ab ${bis.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr, wenn niemand widerspricht.</p>
+      ${darfBest ? `<div class="zeile"><button class="btn" data-a="bestaetigen">Ergebnis bestätigen</button><button class="btn zweit" data-a="ergebnisForm">Stimmt nicht, korrigieren</button></div>` : (ichDrin ? `<p class="muted klein">Wartet auf Bestätigung durch deinen Gegner.</p>` : "")}`;
+  } else if (ichDrin || S.admin) unten = `<button class="btn" data-a="ergebnisForm">Ergebnis eintragen</button>`;
+  else unten = `<p class="muted">Noch kein Ergebnis. ${S.me ? "" : "Spieler dieser Partie loggen sich ein, um das Ergebnis einzutragen."}</p>${!S.me ? `<button class="btn zweit klein" data-a="login">Einloggen</button>` : ""}`;
+  dialog(`${kopf}
+    <div class="karte" style="padding:10px 12px"><div><b>${nA}</b>${m.a ? ` <span class="muted klein">${fmtLK(c.draw.lkStand[m.a] ?? mitglied(m.a).lk)}</span>` : ""}</div><div class="muted klein" style="margin:2px 0">gegen</div><div><b>${nB}</b>${m.b ? ` <span class="muted klein">${fmtLK(c.draw.lkStand[m.b] ?? mitglied(m.b).lk)}</span>` : ""}</div></div>
+    <p class="muted klein" style="margin-top:-4px">Spielen bis ${fmtDatum(frist)}. Termin und Platz machen die Spieler selbst aus (Buchung über Tennis04).</p>
+    ${kontakt}<div style="margin-top:12px" id="unten">${unten}</div>
+    <div class="knoepfe"><button class="btn zweit" data-a="zu">Schließen</button></div>`,
+    d => {
+      d.addEventListener("click", e => {
+        const a = e.target.closest("[data-a]")?.dataset.a;
+        if (a === "bestaetigen") { c.res[mid].ok = true; speichern(); schliessen(); render(); toast("Ergebnis bestätigt"); }
+        if (a === "ergebnisForm") { e.stopPropagation(); $("#unten", d).innerHTML = ergebnisForm(c, m); verdrahteForm(c, m, d); }
+      });
+    });
+}
+function ergebnisForm(c, m) {
+  const r = m.res; const s = r ? r.s : [];
+  const v = (i, j) => s[i] ? s[i][j] : "";
+  return `<div class="saetze">
+      <span></span><span class="kopfz">1. Satz</span><span class="kopfz">2. Satz</span><span class="kopfz">${c.mtb ? "Match-TB" : "3. Satz"}</span>
+      <span class="nm">${esc(nameVon(m.a))}</span>${[0, 1, 2].map(i => `<input inputmode="numeric" maxlength="2" id="s${i}a" value="${v(i, 0)}">`).join("")}
+      <span class="nm">${esc(nameVon(m.b))}</span>${[0, 1, 2].map(i => `<input inputmode="numeric" maxlength="2" id="s${i}b" value="${v(i, 1)}">`).join("")}
+    </div>
+    <div class="feld"><label for="sonder">Sonderfall</label><select id="sonder"><option value="">normal beendet</option><option value="aufgA">${esc(nameVon(m.a))} hat aufgegeben</option><option value="aufgB">${esc(nameVon(m.b))} hat aufgegeben</option><option value="woA">${esc(nameVon(m.a))} nicht angetreten (w.o.)</option><option value="woB">${esc(nameVon(m.b))} nicht angetreten (w.o.)</option></select></div>
+    <div id="ffehl"></div>
+    <div class="zeile"><button class="btn" id="speichern">Ergebnis speichern</button></div>
+    <p class="muted klein">Dein Gegner bekommt das Ergebnis zur Bestätigung angezeigt.</p>`;
+}
+function verdrahteForm(c, m, d) {
+  $("#s0a", d).focus();
+  $("#speichern", d).onclick = () => {
+    const sonder = $("#sonder", d).value;
+    const saetze = [];
+    for (let i = 0; i < 3; i++) {
+      const a = $(`#s${i}a`, d).value.trim(), b = $(`#s${i}b`, d).value.trim();
+      if (a === "" && b === "") continue;
+      if (a === "" || b === "" || isNaN(a) || isNaN(b)) return $("#ffehl", d).innerHTML = `<p class="fehler">Satz ${i + 1} ist unvollständig.</p>`;
+      saetze.push([Number(a), Number(b)]);
+    }
+    let w, wo = false, aufg = false;
+    if (sonder.startsWith("wo")) { wo = true; w = sonder === "woA" ? 2 : 1; }
+    else if (sonder.startsWith("aufg")) { aufg = true; w = sonder === "aufgA" ? 2 : 1; }
+    else {
+      const gA = saetze.filter(([x, y]) => x > y).length, gB = saetze.filter(([x, y]) => y > x).length;
+      const fehler = saetze.some(([x, y], i) => i < 2 ? !(Math.max(x, y) >= 6 && (Math.max(x, y) === 6 ? Math.min(x, y) <= 4 : Math.max(x, y) === 7 && Math.min(x, y) >= 5)) : (c.mtb ? !(Math.max(x, y) >= 10 && Math.abs(x - y) >= 2) : x === y));
+      if (saetze.length < 2 || gA === gB || Math.max(gA, gB) !== 2 || fehler) return $("#ffehl", d).innerHTML = `<p class="fehler">Das Ergebnis ist kein gültiges Match (zwei Gewinnsätze${c.mtb ? ", 3. Satz als Match-Tiebreak bis 10" : ""}).</p>`;
+      w = gA > gB ? 1 : 2;
+    }
+    c.res[m.id] = { s: saetze, w, wo, aufg, by: S.me || "admin", at: Date.now(), ok: S.admin && !(S.me === m.a || S.me === m.b) ? true : false };
+    speichern(); schliessen(); render(); toast(c.res[m.id].ok ? "Ergebnis gespeichert" : "Gespeichert, wartet auf Bestätigung des Gegners");
+  };
+}
+
+/* ---------- Aktionen ---------- */
+const aktionen = {
+  zu: () => schliessen(),
+  oeffne: el => location.hash = `#/k/${el.dataset.id}`,
+  sub: el => location.hash = `#/k/${el.dataset.id}/${el.dataset.sub}`,
+  login: () => legitimation({
+    titel: "Einloggen", text: "Tippe die ersten Buchstaben deines Namens und bestätige mit deinem Geburtsdatum.",
+    filter: () => true, knopf: "Einloggen",
+    fertig: m => { S.me = m.id; speichern(); schliessen(); render(); toast(`Hallo ${m.vn}!`); }
+  }),
+  ichMenue: () => dialog(`<h3>${esc(nameVon(S.me))}</h3><p class="muted klein">Dieses Gerät bleibt angemeldet.${S.admin ? " Du bist als Turnierleitung freigeschaltet." : ""}</p>
+    <div class="knoepfe"><button class="btn zweit" data-a="zu">Schließen</button><button class="btn rot" data-a="logout">Abmelden</button></div>`),
+  logout: () => { S.me = null; S.admin = false; speichern(); schliessen(); render(); },
+  anmelden: (el, e) => {
+    e.stopPropagation();
+    const c = komp(el.dataset.id);
+    const fertig = (m, tel) => {
+      if (c.regs.some(x => x.mid === m.id)) { schliessen(); toast("Du bist schon angemeldet"); return; }
+      c.regs.push({ mid: m.id, phone: tel, ts: Date.now(), einw: { at: Date.now(), version: "2027-1" } });
+      S.me = m.id; speichern(); schliessen(); location.hash = `#/k/${c.id}/teilnehmer`; render(); toast(`Angemeldet für ${c.name}`);
+    };
+    legitimation({
+      titel: `Anmeldung ${c.name}`, text: `Vorgeschlagen werden nur Mitglieder, die für ${c.name} spielberechtigt sind.`,
+      filter: m => berechtigt(c, m) && !c.regs.some(x => x.mid === m.id), mitTelefon: true, knopf: "Verbindlich anmelden", fertig
+    });
+  },
+  abmelden: el => { const c = komp(el.dataset.id); frage(`Von ${esc(c.name)} abmelden?`, "Abmelden", () => { c.regs = c.regs.filter(x => x.mid !== S.me); speichern(); render(); toast("Abgemeldet"); }); },
+  spiel: el => spielDialog(komp(el.dataset.id), el.dataset.m),
+  adminLogin: () => dialog(`<h3>Turnierleitung</h3><p class="muted klein">Im echten Betrieb meldet sich die Turnierleitung per E-Mail-Link an. In der Demo genügt der Code <b>admin</b>.</p>
+    <div class="feld"><label for="code">Admin-Code</label><input id="code" type="password"></div><div id="afehl"></div>
+    <div class="knoepfe"><button class="btn zweit" data-a="zu">Abbrechen</button><button class="btn" id="aok">Freischalten</button></div>`,
+    d => { const go = () => { if ($("#code", d).value.trim().toLowerCase() === "admin") { S.admin = true; speichern(); schliessen(); render(); } else $("#afehl", d).innerHTML = `<p class="fehler">Falscher Code.</p>`; }; $("#aok", d).onclick = go; $("#code", d).onkeydown = e => e.key === "Enter" && go(); }),
+  vorschau: el => { const c = komp(el.dataset.id); adminVorschau[c.id] = auslosen(c, S.members, Math.floor(Math.random() * 1e9)); render(); },
+  vorschauWeg: el => { delete adminVorschau[el.dataset.id]; render(); },
+  veroeffentlichen: el => {
+    const c = komp(el.dataset.id);
+    frage(`Auslosung für ${esc(c.name)} veröffentlichen? Danach ist keine Anmeldung mehr möglich und alle Spieler sehen ihre Gegner.`, "Veröffentlichen", () => {
+      c.draw = adminVorschau[c.id]; c.status = "ausgelost"; c.res = {}; delete adminVorschau[c.id]; speichern(); location.hash = `#/k/${c.id}/haupt`; toast("Auslosung veröffentlicht");
+    });
+  },
+  zuruecknehmen: el => { const c = komp(el.dataset.id); frage(`Auslosung für ${esc(c.name)} zurücknehmen? Alle eingetragenen Ergebnisse dieser Konkurrenz gehen verloren.`, "Zurücknehmen", () => { c.draw = null; c.res = {}; c.status = "anmeldung"; speichern(); render(); }); },
+  nachmelden: el => {
+    const c = komp(el.dataset.id);
+    if (c.draw) return toast("Nach der Auslosung ist kein Nachmelden möglich");
+    legitimation({ titel: `Nachmelden: ${c.name}`, text: "Als Turnierleitung meldest du ein Mitglied an. Geburtsdatum dient als Kontrolle.", filter: m => berechtigt(c, m) && !c.regs.some(x => x.mid === m.id), mitTelefon: true, knopf: "Nachmelden",
+      fertig: (m, tel) => { c.regs.push({ mid: m.id, phone: tel, ts: Date.now(), durchAdmin: true }); speichern(); schliessen(); render(); toast(`${m.vn} ${m.nn} nachgemeldet`); } });
+  },
+  kompBearbeiten: el => kompDialog(komp(el.dataset.id)),
+  neueKomp: () => kompDialog(null),
+  import: () => {
+    const zeilen = $("#csv").value.trim().split(/\r?\n/).filter(Boolean);
+    const kopf = zeilen.shift().split(";").map(s => s.trim().toLowerCase());
+    const idx = n => kopf.findIndex(k => k.startsWith(n));
+    const iNr = idx("mitglied"), iNn = idx("nach"), iVn = idx("vor"), iGeb = idx("geb"), iG = idx("geschl"), iLk = idx("lk");
+    let neu = 0, akt = 0, fehler = [];
+    zeilen.forEach((z, i) => {
+      const f = z.split(";").map(s => s.trim());
+      const geb = (f[iGeb] || "").match(/^(\d{1,2})\.(\d{1,2})\.(\d{4})$/);
+      if (!f[iNr] || !f[iNn] || !geb) { fehler.push(i + 2); return; }
+      const obj = { nr: f[iNr], nn: f[iNn], vn: f[iVn] || "", geb: `${geb[3]}-${geb[2].padStart(2, "0")}-${geb[1].padStart(2, "0")}`, g: (f[iG] || "m").toLowerCase().startsWith("w") ? "w" : "m", lk: iLk >= 0 && f[iLk] ? Number(f[iLk].replace(",", ".")) : 25 };
+      const alt = S.members.find(m => m.nr === obj.nr);
+      if (alt) { Object.assign(alt, obj); akt++; } else { S.members.push({ id: "m" + obj.nr, ...obj }); neu++; }
+    });
+    speichern();
+    $("#importMeldung").innerHTML = `<p class="ok">${neu} neu, ${akt} aktualisiert.</p>${fehler.length ? `<p class="fehler">Zeilen ${fehler.join(", ")} übersprungen (Mitgliedsnummer, Nachname oder Geburtsdatum fehlt).</p>` : ""}`;
+  },
+  reset: () => frage("Alle Testdaten auf den Anfangszustand zurücksetzen?", "Zurücksetzen", () => { localStorage.removeItem(KEY); adminVorschau = {}; laden(); location.hash = "#/"; render(); toast("Demo zurückgesetzt"); })
+};
+function kompDialog(c) {
+  const neu = !c; c = c || { id: "k" + Date.now().toString(36), name: "", g: "m", minAge: 0, status: "anmeldung", mtb: true, trost: true, meldeschluss: `${JAHR}-05-15`, regs: [], draw: null, res: {} };
+  dialog(`<h3>${neu ? "Neue Konkurrenz" : "Einstellungen " + esc(c.name)}</h3>
+    <div class="feld"><label for="kn">Name</label><input id="kn" value="${esc(c.name)}" placeholder="z. B. Herren 30"></div>
+    <div class="feld"><label for="kg">Wer darf melden</label><select id="kg"><option value="m">Herren</option><option value="w">Damen</option><option value="x">alle</option></select></div>
+    <div class="feld"><label for="ka">Mindestalter im Jahr ${JAHR} (0 = keins)</label><input id="ka" type="number" min="0" step="5" value="${c.minAge}"></div>
+    <div class="feld"><label for="km">Meldeschluss</label><input id="km" type="date" value="${c.meldeschluss}"></div>
+    <label class="check"><input type="checkbox" id="kt" ${c.trost ? "checked" : ""}><span>Trostrunde für Erstrunden-Verlierer</span></label>
+    <label class="check"><input type="checkbox" id="kmtb" ${c.mtb ? "checked" : ""}><span>3. Satz als Match-Tiebreak bis 10</span></label>
+    <div id="kf"></div>
+    <div class="knoepfe">${!neu && !c.draw ? `<button class="btn rot" id="kdel">Löschen</button><span class="spacer"></span>` : ""}<button class="btn zweit" data-a="zu">Abbrechen</button><button class="btn" id="kok">Speichern</button></div>`,
+    d => {
+      $("#kg", d).value = c.g;
+      $("#kok", d).onclick = () => {
+        const name = $("#kn", d).value.trim(); if (!name) return $("#kf", d).innerHTML = `<p class="fehler">Bitte einen Namen angeben.</p>`;
+        Object.assign(c, { name, g: $("#kg", d).value, minAge: Number($("#ka", d).value) || 0, meldeschluss: $("#km", d).value, trost: $("#kt", d).checked, mtb: $("#kmtb", d).checked });
+        if (neu) S.comps.push(c); speichern(); schliessen(); render(); toast("Gespeichert");
+      };
+      const del = $("#kdel", d); if (del) del.onclick = () => frage(`Konkurrenz ${esc(c.name)} mit ${c.regs.length} Anmeldungen löschen?`, "Löschen", () => { S.comps = S.comps.filter(x => x !== c); speichern(); render(); });
+    });
+}
+document.addEventListener("click", e => {
+  const el = e.target.closest("[data-a]"); if (!el) return;
+  const f = aktionen[el.dataset.a]; if (!f) return;
+  if (el.tagName === "A" && el.getAttribute("href") === "#") e.preventDefault();
+  f(el, e);
+});
+document.addEventListener("keydown", e => { if (e.key === "Escape") schliessen(); });
+
+laden(); render();
+</script>
+</body>
+</html>
