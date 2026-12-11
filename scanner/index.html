@@ -314,6 +314,16 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
       <label class="field"><span>Standard-Filter</span><select id="setFilter"></select></label>
       <label class="field"><span>Kamera</span><select id="setCam"><option value="app">In der App (fragt einmal pro App-Start nach Kamerazugriff)</option><option value="system">iPhone-Kamera (keine Rückfrage, dafür „Foto benutzen“)</option></select></label>
     </div>
+    <div class="card">
+      <h2>Lokale KI-Benennung (Test)</h2>
+      <p class="small" style="margin-top:-4px">Ein kleines Sprachmodell läuft direkt auf dem iPhone und schlägt Datum, Titel (Aussteller + Inhalt, MUC/LPZ) und Bruttobetrag vor. Einmaliger Download, danach offline. Ausschalten bringt die bisherige Erkennung zurück.</p>
+      <label class="check"><input type="checkbox" id="setAi">Belege mit lokaler KI benennen</label>
+      <div id="aiBox" class="hidden">
+        <label class="field"><span>Modell</span><select id="setAiModel"></select></label>
+        <p class="small" id="aiState"></p>
+        <div class="row"><button class="btn" id="aiLoad">Modell laden</button><button class="btn danger" id="aiDelete">Modell löschen</button></div>
+      </div>
+    </div>
     <p class="small" style="text-align:center" id="storageInfo">Alle Dokumente bleiben auf diesem Gerät.</p>
   </div>
 </section>

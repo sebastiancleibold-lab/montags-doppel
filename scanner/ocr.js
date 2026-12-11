@@ -91,7 +91,7 @@ export function guessDate(text) {
 
 const AMOUNT_RE = /(^|[^\d,.])(\d{1,3}(?:[.\s']\d{3})+|\d+)\s?[,.]\s?(\d{2})(?!\d|\.\d)/g;
 
-function amountsIn(s) {
+export function amountsIn(s) {
   const out = [];
   let m;
   AMOUNT_RE.lastIndex = 0;
@@ -240,6 +240,8 @@ export function senderAndType(lines) {
 const LKEY = 'sc_titles';
 function getLearned() { try { return JSON.parse(localStorage.getItem(LKEY) || '{}'); } catch { return {}; } }
 function setLearned(v) { try { localStorage.setItem(LKEY, JSON.stringify(v)); } catch {} }
+
+export function learnedFor(meta) { return meta && meta.key ? getLearned()[meta.key] : undefined; }
 
 export function composeTitle({ sender, doctype, key }, learned = getLearned()[key]) {
   if (learned && !learned.typed) return learned.name;
