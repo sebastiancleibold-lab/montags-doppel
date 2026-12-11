@@ -82,6 +82,9 @@
   .spiel .sp{display:flex;align-items:center;gap:6px;padding:7px 10px;font-size:14px;min-height:34px}
   .spiel .sp + .sp{border-top:1px solid #EEF0F3}
   .spiel .sp .nm{flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .spiel .sp .nmw{flex:1;min-width:0;display:flex;align-items:baseline;gap:6px}
+  .spiel .sp .nmw .nm{flex:0 1 auto}
+  .spiel .sp .nmw .lk{flex:none}
   .spiel .sp.sieger .nm{font-weight:700}
   .spiel .sp.leer .nm{color:#9AA1AB;font-style:italic}
   .spiel .sp .lk{font-size:11.5px;color:var(--grau)}
@@ -152,7 +155,7 @@
    Clubmeisterschaft – Prototyp (Demo-Modus, Daten in localStorage)
    ============================================================ */
 const JAHR = 2027;
-const KEY = "cm-demo-v1";
+const KEY = "cm-demo-v2";
 const $ = (s, el = document) => el.querySelector(s);
 const esc = s => String(s ?? "").replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const fmtDatum = iso => { if (!iso) return ""; const [y, m, d] = iso.slice(0, 10).split("-"); return `${d}.${m}.${y}`; };
@@ -215,21 +218,19 @@ function startZustand() {
   for (const m of b.main[0]) {
     if (m.a && m.b && n < 4) {
       const w = (n % 2) + 1;
-      c.res[m.id] = { s: w === 1 ? [[6, 3], [4, 6], [10, 7]] : [[2, 6], [3, 6]], w, by: w === 1 ? m.a : m.b, at: n === 3 ? Date.now() - 3 * 3600e3 : Date.now() - 86400e3 * (5 - n), ok: n !== 3 };
+      c.res[m.id] = { s: w === 1 ? [[6, 3], [4, 6], [10, 7]] : [[2, 6], [3, 6]], w, by: w === 1 ? m.a : m.b, at: Date.now() - 86400e3 * (5 - n) };
       n++;
     }
   }
-  // ein Viertelfinale ist schon gespielt, aber noch nicht bestätigt
+  // ein Viertelfinale ist schon gespielt
   const vf = baue(c, members).main[1].find(m => m.a && m.b);
-  if (vf) c.res[vf.id] = { s: [[7, 5], [6, 2]], w: 1, by: vf.b, at: Date.now() - 5 * 3600e3, ok: false };
+  if (vf) c.res[vf.id] = { s: [[7, 5], [6, 2]], w: 1, by: vf.b, at: Date.now() - 5 * 3600e3 };
   return s;
 }
 
 /* ---------- Speicher ---------- */
 let S;
 function laden() { try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; } if (!S || !S.members) { S = startZustand(); speichern(); }
-  // Unbestätigte Ergebnisse gelten nach 48 Stunden automatisch
-  for (const c of S.comps) for (const r of Object.values(c.res || {})) if (!r.ok && Date.now() - r.at > 48 * 3600e3) r.ok = true;
 }
 function speichern() { localStorage.setItem(KEY, JSON.stringify(S)); }
 
@@ -400,7 +401,7 @@ function spielerZeile(c, m, wer, seite) {
   const seed = c.draw.seeds[id];
   const sieger = m.sieger === id && !m.freilos;
   const saetze = m.res && !m.freilos ? m.res.s.map(([x, y]) => { const v = seite === 1 ? x : y, o = seite === 1 ? y : x; return `<b class="${v > o ? "g" : ""}">${v}</b>`; }).join("") : "";
-  return `<div class="sp ${sieger ? "sieger" : ""}">${seed ? `<span class="seed">${seed}</span>` : ""}<span class="nm">${esc(nameVon(id))}</span><span class="lk">${fmtLK(c.draw.lkStand[id] ?? mitglied(id).lk).replace("LK ", "")}</span><span class="s">${saetze}${m.res?.wo && m.sieger !== id ? `<b>w.o.</b>` : ""}${m.res?.aufg && m.sieger !== id ? `<b>Aufg.</b>` : ""}</span></div>`;
+  return `<div class="sp ${sieger ? "sieger" : ""}">${seed ? `<span class="seed">${seed}</span>` : ""}<span class="nmw"><span class="nm">${esc(nameVon(id))}</span><span class="lk">${fmtLK(c.draw.lkStand[id] ?? mitglied(id).lk)}</span></span><span class="s">${saetze}${m.res?.wo && m.sieger !== id ? `<b>w.o.</b>` : ""}${m.res?.aufg && m.sieger !== id ? `<b>Aufg.</b>` : ""}</span></div>`;
 }
 function tableauHtml(c, runden, trost) {
   if (!runden.length) return `<div class="leer-hinweis">Zu wenige Spieler für eine Trostrunde.</div>`;
@@ -410,8 +411,7 @@ function tableauHtml(c, runden, trost) {
       <div class="rf">spielen bis ${fmtDatum(rundenFrist(i, trost))}</div>
       <div class="spiele">${r.map((m, j) => {
         const meins = S.me && (m.a === S.me || m.b === S.me);
-        const status = !m.freilos && m.res && !m.res.ok ? `<div class="status pend">unbestätigt</div>` : "";
-        return `<div class="spiel ${meins ? "meins" : ""} ${m.freilos ? "bye" : ""}" data-a="spiel" data-id="${c.id}" data-m="${m.id}">${spielerZeile(c, m, "a", 1)}${spielerZeile(c, m, "b", 2)}${status}</div>`;
+        return `<div class="spiel ${meins ? "meins" : ""} ${m.freilos ? "bye" : ""}" data-a="spiel" data-id="${c.id}" data-m="${m.id}">${spielerZeile(c, m, "a", 1)}${spielerZeile(c, m, "b", 2)}</div>`;
       }).join("")}</div>
     </div>`).join("")}</div>
     <p class="muted klein">Tippe auf ein Spiel für Details${S.me ? ", eigene Spiele sind blau umrandet" : ""}. Auf dem Handy seitlich wischen für die nächsten Runden.</p>`;
@@ -428,7 +428,6 @@ function seiteMeine() {
         const geg = m.a === S.me ? m.b : m.a;
         let st = "";
         if (!m.res) st = geg ? `<span class="badge warn">offen · bis ${fmtDatum(rundenFrist(i, trost))}</span>` : `<span class="badge">Gegner steht noch nicht fest</span>`;
-        else if (!m.res.ok) st = m.res.by === S.me ? `<span class="badge warn">wartet auf Bestätigung</span>` : `<span class="badge rot">bitte bestätigen</span>`;
         else st = m.sieger === S.me ? `<span class="badge offen">gewonnen</span>` : `<span class="badge">verloren</span>`;
         items.push(`<div class="karte" data-a="spiel" data-id="${c.id}" data-m="${m.id}" style="cursor:pointer">
           <div class="zeile"><b>${esc(c.name)}</b><span class="muted klein">· ${rundenName(i, runden.length, trost)}</span><span class="spacer"></span>${st}</div>
@@ -446,10 +445,9 @@ function seiteAdmin() {
   return `
     <h2>Turnierleitung</h2>
     ${S.comps.map(c => {
-      const offen = c.draw ? alleSpiele(baue(c, S.members)).filter(m => m.res && !m.res.ok).length : 0;
       const v = adminVorschau[c.id];
       return `<div class="karte">
-        <div class="admin-k"><b style="font-size:18px;color:var(--dunkel)">${esc(c.name)}</b>${statusBadge(c)}${offen ? `<span class="badge warn">${offen} unbestätigt</span>` : ""}<span class="spacer"></span>
+        <div class="admin-k"><b style="font-size:18px;color:var(--dunkel)">${esc(c.name)}</b>${statusBadge(c)}<span class="spacer"></span>
           <button class="btn zweit klein" data-a="kompBearbeiten" data-id="${c.id}">Einstellungen</button>
           <button class="btn zweit klein" data-a="nachmelden" data-id="${c.id}">Spieler nachmelden</button></div>
         <p class="muted klein">${c.regs.length} Teilnehmer · ${c.g === "m" ? "Herren" : c.g === "w" ? "Damen" : "offen"} · ${c.minAge ? `ab ${c.minAge} Jahren` : "ohne Altersgrenze"} · Meldeschluss ${fmtDatum(c.meldeschluss)} · Trostrunde ${c.trost ? "an" : "aus"} · Gesetzte: ${Math.min(anzahlGesetzte(c.regs.length), c.regs.length)}</p>
@@ -571,14 +569,10 @@ function spielDialog(c, mid) {
   const frist = rundenFrist(ri, mid.startsWith("T"));
   let unten = "";
   if (!beide) unten = `<p class="muted">Die Paarung steht noch nicht fest.</p>`;
-  else if (m.res && m.res.ok) unten = `<p>Ergebnis: <b>${ergebnisText(m)}</b> für ${esc(nameVon(m.sieger))}. <span class="badge offen">bestätigt</span></p>${S.admin ? `<button class="btn zweit klein" data-a="ergebnisForm">Als Admin korrigieren</button>` : ""}`;
-  else if (m.res && !m.res.ok) {
-    const darfBest = (ichDrin && m.res.by !== S.me) || S.admin;
-    const bis = new Date(m.res.at + 48 * 3600e3);
-    unten = `<p>Eingetragen von ${esc(nameVon(m.res.by))}: <b>${ergebnisText(m)}</b> für ${esc(nameVon(m.sieger))}.</p>
-      <p class="muted klein">Gilt automatisch ab ${bis.toLocaleString("de-DE", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" })} Uhr, wenn niemand widerspricht.</p>
-      ${darfBest ? `<div class="zeile"><button class="btn" data-a="bestaetigen">Ergebnis bestätigen</button><button class="btn zweit" data-a="ergebnisForm">Stimmt nicht, korrigieren</button></div>` : (ichDrin ? `<p class="muted klein">Wartet auf Bestätigung durch deinen Gegner.</p>` : "")}`;
-  } else if (ichDrin || S.admin) unten = `<button class="btn" data-a="ergebnisForm">Ergebnis eintragen</button>`;
+  else if (m.res) unten = `<p>Ergebnis: <b>${ergebnisText(m)}</b> für ${esc(nameVon(m.sieger))}.</p>
+      <p class="muted klein">Eingetragen von ${m.res.by === "admin" ? "der Turnierleitung" : esc(nameVon(m.res.by))} am ${new Date(m.res.at).toLocaleString("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", hour: "2-digit", minute: "2-digit" })} Uhr.</p>
+      ${ichDrin || S.admin ? `<button class="btn zweit klein" data-a="ergebnisForm">Ergebnis ändern</button>` : ""}`;
+  else if (ichDrin || S.admin) unten = `<button class="btn" data-a="ergebnisForm">Ergebnis eintragen</button>`;
   else unten = `<p class="muted">Noch kein Ergebnis. ${S.me ? "" : "Spieler dieser Partie loggen sich ein, um das Ergebnis einzutragen."}</p>${!S.me ? `<button class="btn zweit klein" data-a="login">Einloggen</button>` : ""}`;
   dialog(`${kopf}
     <div class="karte" style="padding:10px 12px"><div><b>${nA}</b>${m.a ? ` <span class="muted klein">${fmtLK(c.draw.lkStand[m.a] ?? mitglied(m.a).lk)}</span>` : ""}</div><div class="muted klein" style="margin:2px 0">gegen</div><div><b>${nB}</b>${m.b ? ` <span class="muted klein">${fmtLK(c.draw.lkStand[m.b] ?? mitglied(m.b).lk)}</span>` : ""}</div></div>
@@ -588,7 +582,6 @@ function spielDialog(c, mid) {
     d => {
       d.addEventListener("click", e => {
         const a = e.target.closest("[data-a]")?.dataset.a;
-        if (a === "bestaetigen") { c.res[mid].ok = true; speichern(); schliessen(); render(); toast("Ergebnis bestätigt"); }
         if (a === "ergebnisForm") { e.stopPropagation(); $("#unten", d).innerHTML = ergebnisForm(c, m); verdrahteForm(c, m, d); }
       });
     });
@@ -604,7 +597,7 @@ function ergebnisForm(c, m) {
     <div class="feld"><label for="sonder">Sonderfall</label><select id="sonder"><option value="">normal beendet</option><option value="aufgA">${esc(nameVon(m.a))} hat aufgegeben</option><option value="aufgB">${esc(nameVon(m.b))} hat aufgegeben</option><option value="woA">${esc(nameVon(m.a))} nicht angetreten (w.o.)</option><option value="woB">${esc(nameVon(m.b))} nicht angetreten (w.o.)</option></select></div>
     <div id="ffehl"></div>
     <div class="zeile"><button class="btn" id="speichern">Ergebnis speichern</button></div>
-    <p class="muted klein">Dein Gegner bekommt das Ergebnis zur Bestätigung angezeigt.</p>`;
+    <p class="muted klein">Das Ergebnis gilt sofort. Beide Spieler und die Turnierleitung können es später noch ändern.</p>`;
 }
 function verdrahteForm(c, m, d) {
   $("#s0a", d).focus();
@@ -626,8 +619,9 @@ function verdrahteForm(c, m, d) {
       if (saetze.length < 2 || gA === gB || Math.max(gA, gB) !== 2 || fehler) return $("#ffehl", d).innerHTML = `<p class="fehler">Das Ergebnis ist kein gültiges Match (zwei Gewinnsätze${c.mtb ? ", 3. Satz als Match-Tiebreak bis 10" : ""}).</p>`;
       w = gA > gB ? 1 : 2;
     }
-    c.res[m.id] = { s: saetze, w, wo, aufg, by: S.me || "admin", at: Date.now(), ok: S.admin && !(S.me === m.a || S.me === m.b) ? true : false };
-    speichern(); schliessen(); render(); toast(c.res[m.id].ok ? "Ergebnis gespeichert" : "Gespeichert, wartet auf Bestätigung des Gegners");
+    const vorher = c.res[m.id];
+    c.res[m.id] = { s: saetze, w, wo, aufg, by: S.admin && !(S.me === m.a || S.me === m.b) ? "admin" : S.me, at: Date.now(), historie: [...(vorher?.historie || []), ...(vorher ? [{ s: vorher.s, w: vorher.w, by: vorher.by, at: vorher.at }] : [])] };
+    speichern(); schliessen(); render(); toast(vorher ? "Ergebnis geändert" : "Ergebnis gespeichert");
   };
 }
 
