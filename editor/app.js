@@ -59,10 +59,10 @@ function hitLayer(px, py) {
 const stage = $('#stage'), sctx = stage.getContext('2d');
 const rTop = $('#rulerTop'), rLeft = $('#rulerLeft');
 let dpr = 1, VW = 0, VH = 0;
-let snapLines = [], marquee = null, hover = null;
+let snapLines = [], marquee = null, hover = null, hoverText = null;
 
-function textFont(L) { return `${L.size}px Helvetica, Arial, sans-serif`; }
-function measureText(L) { const c = measureText.c || (measureText.c = makeCanvas(1, 1).getContext('2d')); c.font = textFont({ size: 100 }); const w = c.measureText(L.text || ' ').width / 100 * L.size; L.w = Math.max(w, L.size * 0.4); L.h = L.size * 1.25; }
+function textFont(L) { return `${L.italic ? 'italic ' : ''}${L.bold ? '700 ' : ''}${L.size}px ${L.font || 'Helvetica, Arial, sans-serif'}`; }
+function measureText(L) { const c = measureText.c || (measureText.c = makeCanvas(1, 1).getContext('2d')); c.font = textFont({ ...L, size: 100 }); const w = c.measureText(L.text || ' ').width / 100 * L.size; L.w = Math.max(w, L.size * 0.4); L.h = L.size * 1.25; }
 
 function drawLayer(ctx, L) {
   if (!L.visible) return;
@@ -98,6 +98,14 @@ function renderStage() {
   for (const L of p.layers) drawLayer(sctx, L);
   sctx.restore();
   const px = 1 / z;
+  // Erkannte Textstellen (Werkzeug „Text ersetzen“)
+  if (state.tool === 'replace' && p.textItems) {
+    for (const t of p.textItems) {
+      sctx.fillStyle = t === hoverText ? 'rgba(255,190,0,.35)' : 'rgba(255,200,0,.13)';
+      sctx.fillRect(t.x, t.top, t.w, t.bottom - t.top);
+      if (t === hoverText) { sctx.strokeStyle = '#e0a000'; sctx.lineWidth = 1.5 * px; sctx.strokeRect(t.x, t.top, t.w, t.bottom - t.top); }
+    }
+  }
   // Raster
   if (state.grid) {
     const g = state.gridMm; sctx.lineWidth = px; sctx.beginPath();
@@ -233,6 +241,11 @@ stage.addEventListener('pointerdown', e => {
   const { sx, sy } = stagePt(e); const m = screenToMm(sx, sy); const p = page();
   const tool = (spaceDown || e.button === 1) ? 'hand' : state.tool;
   if (tool === 'hand') { drag = { kind: 'pan', sx, sy, px: d.panX, py: d.panY }; return; }
+  if (tool === 'replace') {
+    const t = textAt(m.x, m.y);
+    if (!t) { toast(p.textItems ? 'Hier ist kein Text – gelb markierte Stellen anklicken' : (p.pdfPage ? 'Text wird noch gelesen …' : 'Text ersetzen geht bei digitalen PDFs')); return; }
+    replaceText(p, t); return;
+  }
   if (tool === 'text') {
     commit(); const L = newLayer({ type: 'text', name: 'Text', text: 'Text', size: 6, color: '#1a1a1a', x: m.x, y: m.y - 4 });
     measureText(L); L.tw = L.w; p.layers.push(L); p.active = L.id; setTool('move'); renderAll();
@@ -279,7 +292,7 @@ stage.addEventListener('pointermove', e => {
     d.panX += cx - pinch.cx; d.panY += cy - pinch.cy; zoomAt(dist / pinch.dist, cx, cy); pinch = { dist, cx, cy }; return;
   }
   const m = screenToMm(pt.sx, pt.sy); hover = m; updatePos(m);
-  if (!drag) { updateCursor(pt, m); renderRulers(); return; }
+  if (!drag) { if (state.tool === 'replace') { const t = textAt(m.x, m.y); if (t !== hoverText) { hoverText = t; redraw(); } } updateCursor(pt, m); renderRulers(); return; }
   const p = page();
   if (drag.kind === 'pan') { d.panX = drag.px + pt.sx - drag.sx; d.panY = drag.py + pt.sy - drag.sy; redraw(); return; }
   if (drag.kind === 'marquee') {
@@ -361,6 +374,7 @@ function updateCursor(pt, m) {
   const d = doc(); let c = 'default';
   if (state.tool === 'hand' || spaceDown) c = 'grab';
   else if (state.tool === 'text') c = 'text';
+  else if (state.tool === 'replace') c = hoverText ? 'pointer' : 'default';
   else if (state.tool === 'select') { const s = page().sel; c = s && m.x >= s.x && m.x <= s.x + s.w && m.y >= s.y && m.y <= s.y + s.h ? 'grab' : 'crosshair'; }
   else {
     const L = activeLayer();
@@ -512,7 +526,10 @@ function renderProps(force) {
     <label>X</label><input id="pX" inputmode="decimal"><label>Y</label><input id="pY" inputmode="decimal">
     <label>B</label><input id="pW" inputmode="decimal"><label>H</label><input id="pH" inputmode="decimal">
     <label>Dreh.</label><input id="pR" inputmode="decimal"><label>°</label><span></span>
-    ${L.type === 'text' ? `<label>Text</label><input class="wide" id="pText"><label>Farbe</label><input id="pCol" type="color" style="padding:0;height:28px">` : ''}
+    ${L.type === 'text' ? `<label>Text</label><input class="wide" id="pText">
+      <label>Schrift</label><select class="wide" id="pFont">${fontOptions(L)}</select>
+      <label>Größe</label><input id="pSize" inputmode="decimal"><label>Farbe</label><input id="pCol" type="color" style="padding:0;height:28px">
+      <div class="full"><button id="pBold" class="${L.bold ? 'on' : ''}"><b>F</b></button><button id="pItal" class="${L.italic ? 'on' : ''}"><i>K</i></button>${L.fontInfo ? `<span class="fi">${L.fontInfo}</span>` : ''}</div>` : ''}
     <div class="full">
       ${L.type === 'image' ? `<button id="pWhite" class="${L.white ? 'on' : ''}">Weiß entfernen</button>` : ''}
       <button id="pFlip">Spiegeln</button><button id="pR0">Drehung 0°</button>
@@ -528,8 +545,16 @@ function renderProps(force) {
   if (L.type === 'text') {
     $('#pText').value = L.text; $('#pCol').value = L.color;
     $('#pText').addEventListener('focus', () => commit());
-    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
+    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; if (L.origFont && L.font === L.origFont && !covers(L.origFamily, L.text, L)) { L.font = L.subFont; L.fontLabel = L.subLabel; L.bold = L.subBold; L.italic = L.subItalic; toast(`Zeichen fehlt in der Originalschrift – ${L.subLabel} übernimmt`); renderProps(true); } const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
     $('#pCol').addEventListener('input', e => { L.color = e.target.value; redraw(); });
+    $('#pSize').value = fmt(L.size * MM_PT);
+    const refit = () => { const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; redraw(); };
+    $('#pSize').addEventListener('focus', () => commit());
+    $('#pSize').addEventListener('change', e => { const v = num(e.target.value); if (v > 0) { const base = L.y + L.size * 0.95; L.size = v / MM_PT; L.y = base - L.size * 0.95; refit(); renderProps(); } });
+    $('#pFont').addEventListener('change', e => { commit(); L.font = e.target.value; if (L.origFont) { const o = L.font === L.origFont; L.bold = o ? false : L.subBold; L.italic = o ? false : L.subItalic; } L.fontLabel = e.target.selectedOptions[0].textContent; refit(); });
+    if (L.origFont) $('#pFont').addEventListener('change', () => renderProps(true));
+    $('#pBold').onclick = () => { commit(); L.bold = !L.bold; refit(); renderProps(true); };
+    $('#pItal').onclick = () => { commit(); L.italic = !L.italic; refit(); renderProps(true); };
   }
   if ($('#pWhite')) $('#pWhite').onclick = () => { commit(); toggleWhite(L); renderAll(); };
   $('#pFlip').onclick = () => { commit(); const src = L.type === 'text' ? layerBitmap(L) : L.img; const c = makeCanvas(src.width, src.height), g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); if (L.type === 'text') { L.type = 'image'; } L.img = c; L.orig = null; L.white = false; renderAll(); };
@@ -619,17 +644,17 @@ async function openFile(f) {
   addDoc(newDoc(f.name.replace(/\.[^.]+$/, ''), (f.type.split('/')[1] || 'Bild').toUpperCase().replace('JPEG', 'JPG'), [p]));
 }
 async function pdfLib() { await loadScript(VENDOR + 'pdfjs/pdf.min.js'); const l = window.pdfjsLib; l.GlobalWorkerOptions.workerSrc = VENDOR + 'pdfjs/pdf.worker.min.js'; return l; }
-async function openPdf(f) {
-  toast('PDF wird geladen …');
-  const bytes = new Uint8Array(await f.arrayBuffer());
-  const l = await pdfLib(); const pdf = await l.getDocument({ data: bytes.slice(), isEvalSupported: false }).promise;
+async function openPdf(f) { toast('PDF wird geladen …'); return openPdfBytes(new Uint8Array(await f.arrayBuffer()), f.name); }
+async function openPdfBytes(bytes, fname, at) {
+  const l = await pdfLib(); const pdf = await l.getDocument({ data: bytes.slice(), isEvalSupported: false, fontExtraProperties: true }).promise;
   const pages = [];
   for (let i = 1; i <= pdf.numPages; i++) {
     const pg = await pdf.getPage(i); const v = pg.getViewport({ scale: 1 });
     const w = v.width / MM_PT, h = v.height / MM_PT;
     pages.push({ w, h, res: PDF_RES, pdfPage: i, bgReady: false, layers: [newLayer({ type: 'bg', name: `PDF-Seite ${i}`, img: makeCanvas(2, 2), w, h, locked: true })] });
   }
-  const d = newDoc(f.name.replace(/\.pdf$/i, ''), 'PDF', pages); d.pdf = pdf; d.pdfBytes = bytes; addDoc(d);
+  const d = newDoc(fname.replace(/\.pdf$/i, ''), 'PDF', pages); d.pdf = pdf; d.pdfBytes = bytes;
+  if (at != null) { state.docs.splice(at, 0, d); state.cur = at; fitView(); renderAll(); } else addDoc(d);
 }
 async function ensurePdfBg(d, p) {
   if (p.loading) return; p.loading = true;
@@ -637,7 +662,9 @@ async function ensurePdfBg(d, p) {
   const vp = pg.getViewport({ scale: p.res * p.w / v1.width });
   const c = makeCanvas(vp.width, vp.height), g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
   await pg.render({ canvasContext: g, viewport: vp }).promise;
-  p.layers[0].img = c; p.bgReady = true; renderAll();
+  p.layers[0].img = c; p.bgReady = true;
+  try { p.textItems = await readText(pg, p); } catch (err) { console.warn('Text lesen', err); p.textItems = []; }
+  renderAll();
 }
 // Dateien auf das Fenster ziehen
 window.addEventListener('dragover', e => { e.preventDefault(); });
@@ -706,7 +733,7 @@ window.addEventListener('keydown', e => {
   if (mod && k === '-') { e.preventDefault(); zoomAt(0.8, VW / 2, VH / 2); return; }
   if (mod) return;
   if (k === ' ') { if (!spaceDown) { spaceDown = true; stage.style.cursor = 'grab'; } e.preventDefault(); return; }
-  if (k === 'v') setTool('move'); else if (k === 'm') setTool('select'); else if (k === 't') setTool('text'); else if (k === 'h') setTool('hand');
+  if (k === 'v') setTool('move'); else if (k === 'm') setTool('select'); else if (k === 't') setTool('text'); else if (k === 'r') setTool('replace'); else if (k === 'h') setTool('hand');
   else if (k === 'escape') { const p = page(); if (p) { p.sel = null; updateSelbar(); redraw(); } }
   else if (k === 'delete' || k === 'backspace') { e.preventDefault(); delLayer(); }
   else if (k.startsWith('arrow')) {
@@ -717,20 +744,21 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => { if (e.key === ' ') { spaceDown = false; stage.style.cursor = ''; } });
 
 // ---------- Demo-Dokumente ----------
-function demoContract() {
-  const res = 6, W = 210, H = 297, c = makeCanvas(W * res, H * res), g = c.getContext('2d');
-  g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.scale(res, res);
-  g.fillStyle = '#1b3a5c'; g.fillRect(20, 18, 6, 6); g.fillStyle = '#222'; g.font = 'bold 7px Helvetica, Arial'; g.fillText('Mietvertrag über Wohnraum', 30, 23.5);
-  g.font = '3.4px Helvetica, Arial'; g.fillStyle = '#555'; g.fillText('zwischen Vermieter und Mieter · Musterstraße 12, 80331 München', 30, 29);
+async function demoContractPdf() {
+  await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument, StandardFonts, rgb } = window.PDFLib;
+  const doc = await PDFDocument.create(), pg = doc.addPage([595.28, 841.89]);
+  const R = await doc.embedFont(StandardFonts.Helvetica), B = await doc.embedFont(StandardFonts.HelveticaBold);
+  const H = 841.89, mm = v => v * MM_PT, T = (t, x, y, size, f = R, c = rgb(.13, .13, .13)) => pg.drawText(t, { x: mm(x), y: H - mm(y), size, font: f, color: c });
+  pg.drawRectangle({ x: mm(20), y: H - mm(24), width: mm(6), height: mm(6), color: rgb(.11, .23, .36) });
+  T('Mietvertrag über Wohnraum', 30, 23.5, 20, B);
+  T('zwischen Vermieter und Mieter · Musterstraße 12, 80331 München', 30, 29, 9.5, R, rgb(.33, .33, .33));
   const lines = ['§ 1 Mietsache', 'Vermietet wird die Wohnung im 2. OG links, bestehend aus 3 Zimmern, Küche, Bad und Balkon.', 'Die Wohnfläche beträgt ca. 78 m². Mitvermietet ist ein Kellerabteil Nr. 7.', '', '§ 2 Mietzeit', 'Das Mietverhältnis beginnt am 01.02.2027 und läuft auf unbestimmte Zeit.', '', '§ 3 Miete', 'Die monatliche Grundmiete beträgt 1.240,00 €, zuzüglich Vorauszahlung auf die', 'Betriebskosten von 260,00 €. Die Miete ist bis zum dritten Werktag eines Monats fällig.', '', '§ 4 Kaution', 'Der Mieter leistet eine Mietsicherheit in Höhe von drei Nettokaltmieten.', '', '§ 5 Schönheitsreparaturen', 'Es gelten die gesetzlichen Bestimmungen. Haustiere nach Absprache.'];
-  let y = 46; g.fillStyle = '#222';
-  for (const t of lines) { g.font = (t.startsWith('§') ? 'bold ' : '') + '3.6px Helvetica, Arial'; g.fillText(t, 20, y); y += t ? 6 : 4; }
-  g.strokeStyle = '#333'; g.lineWidth = .3;
-  g.beginPath(); g.moveTo(20, 235); g.lineTo(90, 235); g.moveTo(120, 235); g.lineTo(190, 235); g.stroke();
-  g.font = '3px Helvetica, Arial'; g.fillStyle = '#555'; g.fillText('Ort, Datum', 20, 240); g.fillText('Unterschrift Mieter', 120, 240);
-  g.fillStyle = '#999'; g.fillText('Seite 1 von 1', 95, 285);
-  const p = { w: W, h: H, res, layers: [newLayer({ type: 'bg', name: 'PDF-Seite 1', img: c, w: W, h: H, locked: true })] };
-  return newDoc('Mietvertrag', 'PDF', [p]);
+  let y = 46; for (const t of lines) { if (t) T(t, 20, y, 10.2, t.startsWith('§') ? B : R); y += t ? 6 : 4; }
+  pg.drawLine({ start: { x: mm(20), y: H - mm(235) }, end: { x: mm(90), y: H - mm(235) }, thickness: .85, color: rgb(.2, .2, .2) });
+  pg.drawLine({ start: { x: mm(120), y: H - mm(235) }, end: { x: mm(190), y: H - mm(235) }, thickness: .85, color: rgb(.2, .2, .2) });
+  T('Ort, Datum', 20, 240, 8.5, R, rgb(.33, .33, .33)); T('Unterschrift Mieter', 120, 240, 8.5, R, rgb(.33, .33, .33));
+  T('Seite 1 von 1', 95, 285, 8.5, R, rgb(.6, .6, .6));
+  return doc.save();
 }
 function demoSignature() {
   const res = 10, W = 120, H = 80, c = makeCanvas(W * res, H * res), g = c.getContext('2d');
@@ -748,7 +776,115 @@ function demoSignature() {
 }
 
 new ResizeObserver(resize).observe($('#stageWrap'));
-state.docs.push(demoContract(), demoSignature()); state.cur = 0;
+state.docs.push(demoSignature()); state.cur = 0;
+demoContractPdf().then(b => openPdfBytes(b, 'Mietvertrag.pdf', 0)).catch(e => console.warn('Demo', e));
 document.fonts && document.fonts.ready.then(redraw);
 resize(); renderAll();
 window.__bw = { state, doc, page, activeLayer }; // für Tests
+
+
+// ---------- Text ersetzen (digitale PDFs) ----------
+const SUBS = [
+  { re: /calibri|carlito/i, fam: "'BW Carlito'", label: 'Carlito (wie Calibri)' },
+  { re: /cambria|caladea/i, fam: "'BW Caladea'", label: 'Caladea (wie Cambria)' },
+  { re: /courier|cousine|mono|consol|menlo/i, fam: "'BW Cousine'", label: 'Cousine (wie Courier)' },
+  { re: /times|serif|georgia|garamond|minion|book|roman|palat/i, fam: "'BW Tinos'", label: 'Tinos (wie Times)' },
+  { re: /./, fam: "'BW Arimo'", label: 'Arimo (wie Arial/Helvetica)' },
+];
+const FREE_FONTS = [["'BW Arimo'", 'Arimo (wie Arial/Helvetica)'], ["'BW Tinos'", 'Tinos (wie Times)'], ["'BW Carlito'", 'Carlito (wie Calibri)'], ["'BW Caladea'", 'Caladea (wie Cambria)'], ["'BW Cousine'", 'Cousine (wie Courier)']];
+function fontOptions(L) {
+  const opts = [];
+  if (L.origFont) opts.push([L.origFont, `Original: ${L.origName}`]);
+  for (const f of FREE_FONTS) opts.push(f);
+  if (!opts.some(o => o[0] === L.font)) opts.push([L.font || 'Helvetica, Arial, sans-serif', 'Helvetica']);
+  return opts.map(([v, t]) => `<option value="${v.replace(/"/g, '&quot;')}"${v === L.font ? ' selected' : ''}>${t.replace(/</g, '&lt;')}</option>`).join('');
+}
+// Hat die Schrift für alle Zeichen eigene Glyphen? Vergleich mit zwei verschiedenen Ersatzschriften.
+function covers(family, text, st) {
+  if (!family) return false;
+  const g = covers.c || (covers.c = makeCanvas(1, 1).getContext('2d'));
+  const pre = `${st && st.italic ? 'italic ' : ''}${st && st.bold ? '700 ' : ''}80px `;
+  for (const ch of new Set([...text.replace(/\s/g, '')])) {
+    g.font = pre + `"${family}", monospace`; const a = g.measureText(ch).width;
+    g.font = pre + `"${family}", 'BW Tinos', serif`; const b = g.measureText(ch).width;
+    if (Math.abs(a - b) > 0.01) return false;
+  }
+  return true;
+}
+async function readText(pg, p) {
+  const l = window.pdfjsLib, v1 = pg.getViewport({ scale: 1 });
+  const tc = await pg.getTextContent();
+  const runs = [];
+  for (const it of tc.items) {
+    if (!it.str) continue;
+    const tx = l.Util.transform(v1.transform, it.transform);
+    if (Math.abs(tx[1]) > 1e-3 || Math.abs(tx[2]) > 1e-3) continue; // gedrehten Text auslassen
+    const size = Math.hypot(tx[2], tx[3]) / MM_PT; if (size < 0.5) continue;
+    const st = tc.styles[it.fontName] || {};
+    let font = null; try { font = pg.commonObjs.get(it.fontName); } catch (e) { }
+    const asc = st.ascent || 0.8, desc = Math.abs(st.descent || -0.2);
+    const x = tx[4] / MM_PT, base = tx[5] / MM_PT, w = it.width / MM_PT;
+    runs.push({ str: it.str, x, w, base, size, top: base - asc * size, bottom: base + desc * size, fontName: it.fontName, fkey: (font && font.name) || it.fontName, font, st });
+  }
+  // Läufe derselben Zeile und Schrift zusammenfassen
+  runs.sort((a, b) => a.base - b.base || a.x - b.x);
+  const out = [];
+  for (const r of runs) {
+    const last = out[out.length - 1];
+    if (last && last.fkey === r.fkey && Math.abs(last.size - r.size) < 0.05 * r.size && Math.abs(last.base - r.base) < 0.15 * r.size && r.x - (last.x + last.w) < 0.6 * r.size && r.x >= last.x + last.w - 0.3 * r.size) {
+      const gap = r.x - (last.x + last.w); last.str += (gap > 0.18 * r.size && !last.str.endsWith(' ') && !r.str.startsWith(' ') ? ' ' : '') + r.str;
+      last.w = r.x + r.w - last.x; last.top = Math.min(last.top, r.top); last.bottom = Math.max(last.bottom, r.bottom);
+    } else out.push({ ...r });
+  }
+  return out.filter(t => t.str.trim());
+}
+function textAt(x, y) { const p = page(); if (!p || !p.textItems) return null; return p.textItems.find(t => x >= t.x - 0.5 && x <= t.x + t.w + 0.5 && y >= t.top && y <= t.bottom) || null; }
+
+function describeFont(t) {
+  const f = t.font || {}; const raw = (f.name || t.st.fontFamily || 'unbekannt').replace(/^[A-Z]{6}\+/, '');
+  const bold = !!(f.bold || f.black || /bold|black|heavy|semibold|demi/i.test(raw)), italic = !!(f.italic || /italic|oblique/i.test(raw));
+  let fam = SUBS.find(s => s.re.test(raw));
+  if (fam === SUBS[SUBS.length - 1] && f.isSerifFont) fam = SUBS[3];
+  if (f.isMonospace) fam = SUBS[2];
+  return { raw, bold, italic, sub: fam, loaded: f.loadedName || null };
+}
+function sampleColors(p, t) {
+  const bg = p.layers[0].img, res = bg.width / p.w, g = bg.getContext('2d');
+  const px = (x, y, w, h) => { const X = Math.max(0, Math.round(x * res)), Y = Math.max(0, Math.round(y * res)); const W = Math.max(1, Math.min(bg.width - X, Math.round(w * res))), H = Math.max(1, Math.min(bg.height - Y, Math.round(h * res))); return g.getImageData(X, Y, W, H).data; };
+  // Hintergrund: Rand um das Wort, Median je Kanal
+  const pad = Math.max(0.6, (t.bottom - t.top) * 0.25), ring = [];
+  for (const d of [px(t.x - pad, t.top - pad, t.w + 2 * pad, pad * 0.6), px(t.x - pad, t.bottom + pad * 0.4, t.w + 2 * pad, pad * 0.6), px(t.x - pad, t.top, pad * 0.6, t.bottom - t.top), px(t.x + t.w + pad * 0.4, t.top, pad * 0.6, t.bottom - t.top)])
+    for (let i = 0; i < d.length; i += 4) ring.push([d[i], d[i + 1], d[i + 2]]);
+  const med = k => { const a = ring.map(c => c[k]).sort((a, b) => a - b); return a.length ? a[a.length >> 1] : 255; };
+  const bgc = [med(0), med(1), med(2)], bl = (bgc[0] + bgc[1] + bgc[2]) / 3;
+  // Schriftfarbe: Pixel, die sich am stärksten vom Hintergrund abheben
+  const d = px(t.x, t.top, t.w, t.bottom - t.top), cand = [];
+  for (let i = 0; i < d.length; i += 4) { const diff = Math.abs((d[i] + d[i + 1] + d[i + 2]) / 3 - bl); if (diff > 60) cand.push([diff, d[i], d[i + 1], d[i + 2]]); }
+  cand.sort((a, b) => b[0] - a[0]); const top = cand.slice(0, Math.max(1, cand.length >> 2));
+  const col = cand.length ? [1, 2, 3].map(k => Math.round(top.reduce((s, c) => s + c[k], 0) / top.length)) : [0, 0, 0];
+  const hex = c => '#' + c.map(v => v.toString(16).padStart(2, '0')).join('');
+  return { bg: hex(bgc), fg: hex(col) };
+}
+function replaceText(p, t) {
+  commit();
+  const info = describeFont(t), col = sampleColors(p, t);
+  const origFamily = info.loaded && covers(info.loaded, t.str, info) ? info.loaded : null; // pdf.js-Schrift nutzbar?
+  // 1) Abdeckung über dem alten Text
+  const padX = t.size * 0.08, padY = t.size * 0.06;
+  const cov = makeCanvas(4, 4), cg = cov.getContext('2d'); cg.fillStyle = col.bg; cg.fillRect(0, 0, 4, 4);
+  const C = newLayer({ name: `Abdeckung „${t.str.slice(0, 18)}“`, img: cov, x: t.x - padX, y: t.top - padY, w: t.w + 2 * padX, h: t.bottom - t.top + 2 * padY, locked: true });
+  // 2) neue Textebene mit gleicher Schrift, Größe, Farbe und Grundlinie
+  const L = newLayer({ type: 'text', name: t.str.slice(0, 24), text: t.str, size: t.size, color: col.fg, bold: info.bold, italic: info.italic,
+    font: origFamily ? `"${origFamily}", ${info.sub.fam}` : info.sub.fam, origFont: origFamily ? `"${origFamily}", ${info.sub.fam}` : null, origFamily, origName: info.raw,
+    subFont: info.sub.fam, subLabel: info.sub.label, subBold: info.bold, subItalic: info.italic, x: t.x, y: t.base - t.size * 0.95 });
+  L.fontInfo = `Erkannt: ${info.raw}${origFamily ? ' (Originalschrift)' : ` → ${info.sub.label}`}`;
+  // Fett/Kursiv steckt bei Originalschriften schon in der Datei
+  if (origFamily) { L.bold = false; L.italic = false; }
+  measureText(L); L.tw = L.w;
+  p.layers.push(C, L); p.active = L.id;
+  p.textItems = p.textItems.filter(x => x !== t); hoverText = null;
+  document.fonts.load(textFont(L)).then(() => { measureText(L); L.tw = L.w; redraw(); });
+  renderAll();
+  if ($('#panel').classList.contains('open') || window.innerWidth > 820) setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30);
+  toast(origFamily ? `Schrift ${info.raw} übernommen – neuen Text eintippen` : `${info.raw} → ${info.sub.label} – neuen Text eintippen`);
+}

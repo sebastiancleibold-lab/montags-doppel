@@ -8,6 +8,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Bildwerk · PDF- und Bild-Editor (Prototyp)</title>
+<link rel="stylesheet" href="fonts/fonts.css">
 <style>
   :root{
     --bg:#1f2227; --bar:#2a2d33; --bar2:#33373e; --line:#3d424a; --text:#e6e8eb; --dim:#9aa1ab;
@@ -87,6 +88,8 @@
   #props input{width:100%;background:#1c1f24;border:1px solid var(--line);border-radius:5px;padding:4px 5px;-webkit-user-select:text;user-select:text}
   #props .full{grid-column:1/-1;display:flex;gap:6px;flex-wrap:wrap}
   #props .wide{grid-column:2/-1}
+  #props select{width:100%;background:#1c1f24;border:1px solid var(--line);border-radius:5px;padding:4px}
+  #props .fi{color:var(--dim);font-size:11px;align-self:center}
   #props .empty{grid-column:1/-1;color:var(--dim);padding:4px 0}
   /* Fußzeile */
   #status{display:flex;align-items:center;gap:14px;padding:4px 10px calc(4px + var(--safe-b));background:var(--bar);border-top:1px solid var(--line);color:var(--dim);font-size:12px;white-space:nowrap;overflow-x:auto}
@@ -145,6 +148,7 @@
       <button data-tool="move" title="Verschieben (V)"><svg viewBox="0 0 24 24"><path d="M5 3l14 8-6 1.5L10 19z"/></svg></button>
       <button data-tool="select" title="Auswahl (M)"><svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="13" stroke-dasharray="3 2.4"/></svg></button>
       <button data-tool="text" title="Text (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg></button>
+      <button data-tool="replace" title="Text ersetzen (R) – bei digitalen PDFs"><svg viewBox="0 0 24 24"><path d="M3 7V5h9v2M7.5 5v12M5.5 17h4"/><path d="M14 12h7M17.5 12v8M15.5 20h4" stroke-dasharray="0"/><path d="M13 5l2 2 4-4" /></svg></button>
       <button data-tool="hand" title="Hand (H, Leertaste)"><svg viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 013 0v5M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1.2-5.5-3.5L3.8 13.6a1.4 1.4 0 012.3-1.6L8 14"/></svg></button>
       <button id="btnFit" title="Einpassen (Cmd+0)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </aside>
@@ -160,6 +164,7 @@
             <li>Tab <b>„Unterschrift-Foto“</b> öffnen, mit <b>Auswahl</b> einen Rahmen um die Unterschrift ziehen.</li>
             <li>In den Rahmen tippen und auf den Tab <b>„Mietvertrag“</b> ziehen, kurz halten, dann auf der Seite loslassen.</li>
             <li>Genauso lässt sich jede Ebene ziehen: mit <b>Verschieben</b> auf der Seite oder in der Ebenen-Liste greifen und auf einen anderen Tab ziehen. Lässt du direkt auf dem Tab los, landet sie dort an derselben Stelle.</li>
+            <li>Mit <b>Text ersetzen</b> (R) ein gelb markiertes Wort im Mietvertrag anklicken und neuen Text tippen, er erscheint in derselben Schrift.</li>
             <li>Rechts <b>„Weiß entfernen“</b> und Deckkraft einstellen, beim Verschieben rastet sie an Raster und Linien ein.</li>
           </ol>
           <button id="hintOk">Verstanden</button>
