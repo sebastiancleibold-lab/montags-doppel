@@ -259,6 +259,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
       <label class="field"><span>Kategorie</span><select id="fCat"></select></label>
       <div class="fname" id="fName"></div>
       <p class="small" id="fInfo"></p>
+      <button class="btn hidden" id="btnAi" style="width:100%;margin-top:6px">Mit lokaler KI benennen (langsam)</button>
     </div>
     <div class="row" id="saveActions">
       <button class="btn primary" id="btnSave">Speichern</button>
@@ -316,8 +317,8 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
     </div>
     <div class="card">
       <h2>Lokale KI-Benennung (Test)</h2>
-      <p class="small" style="margin-top:-4px">Ein kleines Sprachmodell läuft direkt auf dem iPhone und schlägt Datum, Titel (Aussteller + Inhalt, MUC/LPZ) und Bruttobetrag vor. Einmaliger Download, danach offline. Ausschalten bringt die bisherige Erkennung zurück.</p>
-      <label class="check"><input type="checkbox" id="setAi">Belege mit lokaler KI benennen</label>
+      <p class="small" style="margin-top:-4px">Ein kleines Sprachmodell läuft direkt auf dem iPhone und schlägt Datum, Titel (Aussteller + Inhalt, MUC/LPZ) und Bruttobetrag vor. Läuft nur, wenn du beim Speichern auf „Mit lokaler KI benennen“ tippst, und braucht dann deutlich länger. Einmaliger Download, danach offline.</p>
+      <label class="check"><input type="checkbox" id="setAi">Knopf „Mit lokaler KI benennen“ anzeigen</label>
       <div id="aiBox" class="hidden">
         <label class="field"><span>Modell</span><select id="setAiModel"></select></label>
         <p class="small" id="aiState"></p>

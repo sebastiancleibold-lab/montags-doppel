@@ -103,7 +103,22 @@ async function renderPage(p) {
   p.view = await canvasToBlob(out, 'image/jpeg', 0.94);
   p.vw = out.width; p.vh = out.height;
   setUrl(p);
-  p.ocr = null;
+  // Texterkennung gleich im Hintergrund starten; ein anderer Filter ändert die Lage des Texts nicht
+  const geo = JSON.stringify([p.quad, p.rot]);
+  if (p.ocrGeo !== geo) { p.ocr = null; p.ocrGeo = geo; }
+  if (!p.ocr) prefetchOcr(p);
+}
+
+// ---------- Texterkennung im Hintergrund ----------
+let ocrQueue = Promise.resolve();
+function prefetchOcr(p) {
+  const v = p.view;
+  const job = ocrQueue.then(async () => {
+    if (p.view !== v || p.ocr) return; // veraltet oder schon erledigt
+    const o = await recognize(v).catch(() => null);
+    if (o && p.view === v) p.ocr = o;
+  });
+  p.ocrJob = job; ocrQueue = job;
 }
 function setUrl(p) {
   if (p.url) URL.revokeObjectURL(p.url);
@@ -629,6 +644,9 @@ $('#tSign').onclick = () => openSign();
 
 // ---------- Texterkennung ----------
 async function ensureOcr(pages, label) {
+  // laufende Hintergrund-Erkennung abwarten
+  const running = pages.filter(p => !p.ocr && p.ocrJob);
+  if (running.length) { busy(label + '…', null); await Promise.all(running.map(p => p.ocrJob)); busy(false); }
   const todo = pages.filter(p => !p.ocr);
   for (let i = 0; i < todo.length; i++) {
     const p = todo[i];
@@ -897,12 +915,14 @@ async function openSave() {
   $('#shareActions').classList.add('hidden');
   lastPdf = null;
   if (doc.aiInfo) $('#fInfo').textContent = doc.aiInfo;
-  if (cfg.ai && !doc.aiState) runAi(doc);
+  $('#btnAi').classList.toggle('hidden', !cfg.ai);
+  $('#btnAi').disabled = doc.aiState === 'run';
 }
+$('#btnAi').onclick = () => { if (doc && doc.aiState !== 'run') { $('#btnAi').disabled = true; runAi(doc).finally(() => { $('#btnAi').disabled = false; }); } };
 
 // ---------- Lokale KI (Test) ----------
 async function runAi(d) {
-  d.aiState = 'run'; d.touched = d.touched || {};
+  d.aiState = 'run'; d.touched = {}; // ausdrücklich angefordert: KI darf alle Felder setzen
   const info = t => { d.aiInfo = t; if (doc === d && !$('#save').classList.contains('hidden')) $('#fInfo').textContent = t; };
   info('Lokale KI liest den Beleg …');
   const t0 = Date.now();

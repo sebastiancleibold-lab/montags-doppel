@@ -30,15 +30,28 @@ async function getWorker() {
 }
 
 // Ergebnis: { text, lines: [{ text, bbox, words: [{ text, bbox }] }] } mit Pixelkoordinaten des Bildes
-export async function recognize(blob, onProgress) {
+// maxSide: Bild für die Erkennung verkleinern (deutlich schneller), Koordinaten werden zurückgerechnet
+export async function recognize(blob, onProgress, maxSide = 2000) {
   const worker = await getWorker();
+  let input = blob, k = 1;
+  if (maxSide) {
+    const bmp = await createImageBitmap(blob);
+    const s = Math.min(1, maxSide / Math.max(bmp.width, bmp.height));
+    if (s < 1) {
+      const c = document.createElement('canvas'); c.width = Math.round(bmp.width * s); c.height = Math.round(bmp.height * s);
+      c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
+      input = c; k = bmp.width / c.width;
+    }
+    bmp.close && bmp.close();
+  }
+  const sb = b => (k === 1 || !b ? b : { x0: b.x0 * k, y0: b.y0 * k, x1: b.x1 * k, y1: b.y1 * k });
   progressCb = onProgress;
   try {
-    const { data } = await worker.recognize(blob, {}, { text: true, blocks: true });
+    const { data } = await worker.recognize(input, {}, { text: true, blocks: true });
     const lines = [];
     for (const b of data.blocks || []) for (const p of b.paragraphs || []) for (const l of p.lines || []) {
-      const words = (l.words || []).filter(w => w.text.trim()).map(w => ({ text: w.text, bbox: w.bbox, conf: w.confidence }));
-      if (words.length) lines.push({ text: words.map(w => w.text).join(' '), bbox: l.bbox, words });
+      const words = (l.words || []).filter(w => w.text.trim()).map(w => ({ text: w.text, bbox: sb(w.bbox), conf: w.confidence }));
+      if (words.length) lines.push({ text: words.map(w => w.text).join(' '), bbox: sb(l.bbox), words });
     }
     return { text: data.text || '', lines };
   } finally {
@@ -278,7 +291,11 @@ export function camel(s) {
 // Städtekürzel nach Sebastians Schema (Sitz des Ausstellers in München oder Leipzig)
 export function citySuffix(lines) {
   // nur Briefkopf (erste Zeilen) und Fußzeile (letzte Zeilen) ansehen
-  const head = lines.slice(0, 6).concat(lines.slice(-5)).map(l => l.text).join(' ');
+  // Empfängeranschrift (Herrn/Frau … bzw. Leibold und die zwei Zeilen danach) zählt nicht – nur der Sitz des Ausstellers
+  const skip = new Set();
+  lines.forEach((l, i) => { if (/^(herrn?|frau|familie|firma)\b|leibold/i.test(l.text.trim())) for (let j = i; j <= i + 2; j++) skip.add(j); });
+  const pick = (from, to) => lines.slice(from, to).filter((_, k) => !skip.has(from + k));
+  const head = pick(0, 6).concat(pick(Math.max(0, lines.length - 5), lines.length)).map(l => l.text).join(' ');
   if (/m[üu]e?nchen/i.test(head)) return 'MUC';
   if (/leipzig/i.test(head)) return 'LPZ';
   return '';
