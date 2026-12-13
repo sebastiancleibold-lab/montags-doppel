@@ -118,7 +118,8 @@ function prefetchOcr(p) {
     const o = await recognize(v).catch(() => null);
     if (o && p.view === v) p.ocr = o;
   });
-  p.ocrJob = job; ocrQueue = job;
+  // nicht aufzählbar: ein Promise lässt sich nicht in der Datenbank speichern („object can not be cloned“)
+  Object.defineProperty(p, 'ocrJob', { value: job, writable: true, configurable: true, enumerable: false }); ocrQueue = job;
 }
 function setUrl(p) {
   if (p.url) URL.revokeObjectURL(p.url);
@@ -1018,7 +1019,7 @@ $('#btnSave').onclick = async () => {
       original: doc.original, srcName: doc.srcName, drive: doc.drive || null, drivePending: wantDrive(),
       text: doc.pages.map(p => p.ocr ? p.ocr.text : '').join('\n'),
       thumb: await canvasToBlob(tc, 'image/jpeg', 0.8), pdf,
-      pages: doc.pages.map(({ url, ...rest }) => rest),
+      pages: doc.pages.map(({ url, ocrJob, ...rest }) => rest),
     };
     await db.putDoc(record);
     db.persist();
