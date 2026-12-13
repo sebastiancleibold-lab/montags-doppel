@@ -136,7 +136,7 @@ async function refreshList() {
   const pend = drive.driveConfigured() ? docsCache.filter(d => d.drivePending).length : 0;
   const bn = $('#syncBanner');
   bn.classList.toggle('hidden', !pend);
-  bn.textContent = `☁︎ ${pend} ${pend === 1 ? 'Dokument wartet' : 'Dokumente warten'} auf Google Drive – jetzt hochladen`;
+  bn.textContent = `☁︎ ${pend} ${pend === 1 ? 'Dokument ist' : 'Dokumente sind'} sicher auf dem Gerät gespeichert und ${pend === 1 ? 'wartet' : 'warten'} auf Google Drive – ${drive.hasToken() ? 'jetzt hochladen' : 'tippen zum Anmelden und Hochladen'}`;
 }
 let catFilter = '';
 function renderCatbar() {
@@ -1031,7 +1031,7 @@ $('#btnSave').onclick = async () => {
     $('#btnDrive').classList.toggle('hidden', !drive.driveConfigured());
     $('#btnDrive').disabled = false;
     if (wantDrive()) {
-      if (signInP) { busy('Google-Anmeldung…'); try { await signInP; } catch (e) { busy(false); toast('Gespeichert. Für Drive bitte „In Google Drive hochladen“ tippen.', 4500); return; } }
+      if (signInP) { busy('Google-Anmeldung…'); try { await signInP; } catch (e) { busy(false); toast('Auf dem Gerät gespeichert. Für Drive bitte „In Google Drive hochladen“ tippen – oder später über den Hinweis auf der Startseite.', 6000); return; } }
       await toDrive();
     } else toast('Gespeichert');
   } catch (e) {
@@ -1052,7 +1052,7 @@ async function toDrive() {
     toast(`In Google Drive: ${drive.driveCfg.root}/${record.category || ''}`);
   } catch (e) {
     busy(false);
-    toast('Upload fehlgeschlagen: ' + e.message, 5000);
+    toast(e.auth ? 'Auf dem Gerät gespeichert. Google-Anmeldung nötig – das Dokument wird danach automatisch hochgeladen.' : 'Auf dem Gerät gespeichert, Upload klappte nicht (' + e.message + '). Wird später automatisch nachgeholt.', 6000);
   }
 }
 $('#btnDrive').onclick = async () => {
@@ -1061,20 +1061,24 @@ $('#btnDrive').onclick = async () => {
   toDrive();
 };
 // Alle noch nicht hochgeladenen Dokumente nachholen
-async function syncPending() {
-  const p = startSignInIfNeeded();
-  if (p) { try { await p; } catch (e) { toast(e.message, 4000); return; } }
-  const pend = (await db.allDocs()).filter(d => d.drivePending && d.pdf);
-  let ok = 0;
-  for (let i = 0; i < pend.length; i++) {
-    const d = pend[i];
-    busy(`Google Drive: ${i + 1} von ${pend.length}…`, i / pend.length); await nextFrame();
-    try { d.drive = await drive.upload(d.pdf, d.name, d.category, d.drive); d.drivePending = false; await db.putDoc(d); ok++; }
-    catch (e) { busy(false); toast('Upload fehlgeschlagen: ' + e.message, 5000); break; }
-  }
-  busy(false);
-  if (ok) toast(`${ok} ${ok === 1 ? 'Dokument' : 'Dokumente'} in Google Drive abgelegt`);
-  refreshList();
+let pendingRun = false;
+async function syncPending({ quiet = false } = {}) {
+  if (pendingRun) return;
+  if (quiet) { if (!drive.driveConfigured() || !drive.hasToken()) return; }
+  else { const p = startSignInIfNeeded(); if (p) { try { await p; } catch (e) { toast(e.message, 5000); refreshList(); return; } } }
+  pendingRun = true;
+  try {
+    const pend = (await db.allDocs()).filter(d => d.drivePending && d.pdf);
+    let ok = 0;
+    for (let i = 0; i < pend.length; i++) {
+      const d = pend[i];
+      if (!quiet) { busy(`Google Drive: ${i + 1} von ${pend.length}…`, i / pend.length); await nextFrame(); }
+      try { d.drive = await drive.upload(d.pdf, d.name, d.category, d.drive); d.drivePending = false; await db.putDoc(d); ok++; }
+      catch (e) { busy(false); if (!quiet || e.auth) toast(e.auth ? 'Google-Anmeldung nötig – deine Dokumente bleiben auf dem Gerät und werden danach hochgeladen.' : 'Upload fehlgeschlagen: ' + e.message, 5000); break; }
+    }
+    busy(false);
+    if (ok) toast(`${ok} ${ok === 1 ? 'Dokument' : 'Dokumente'} in Google Drive abgelegt`);
+  } finally { pendingRun = false; refreshList(); }
 }
 async function sharePdf(blob, name) {
   if (!blob) return toast('Kein PDF vorhanden');
@@ -1208,14 +1212,20 @@ $('#catAdd').onclick = async () => {
 $('#catReset').onclick = () => { if (confirm('Kategorien auf Standard zurücksetzen?')) { resetCats(); renderCatList(); } };
 function updDrive() {
   const conf = drive.driveConfigured(), tok = drive.hasToken();
-  $('#driveState').textContent = !conf ? 'Nicht eingerichtet: Client-ID eintragen (Anleitung bekommst du von mir).' : tok ? `Verbunden. Ablage: ${drive.driveCfg.root}/<Kategorie>` : 'Eingerichtet. Beim Speichern meldet sich die App bei Bedarf kurz bei Google an (gilt jeweils ca. 1 Stunde).';
-  $('#driveIn').classList.toggle('hidden', !conf || tok);
+  $('#driveState').textContent = !conf ? 'Nicht eingerichtet: Client-ID eintragen (Anleitung bekommst du von mir).'
+    : drive.isPermanent() ? `Dauerhaft verbunden. Ablage: ${drive.driveCfg.root}/<Kategorie>`
+    : tok ? `Verbunden (für ca. 1 Stunde${drive.permanentAvailable() ? ' – für dauerhaft bitte ab- und neu anmelden' : ''}). Ablage: ${drive.driveCfg.root}/<Kategorie>`
+    : drive.permanentAvailable() ? 'Nicht verbunden. Einmal anmelden, danach bleibt die Verbindung dauerhaft.'
+    : 'Eingerichtet. Beim Speichern meldet sich die App bei Bedarf kurz bei Google an (gilt jeweils ca. 1 Stunde).';
+  const upgrade = tok && !drive.isPermanent() && drive.permanentAvailable();
+  $('#driveIn').classList.toggle('hidden', !conf || (tok && !upgrade));
+  $('#driveIn').textContent = upgrade ? 'Dauerhaft verbinden' : 'Bei Google anmelden';
   $('#driveOut').classList.toggle('hidden', !tok);
 }
 $('#setClientId').onchange = e => { drive.driveCfg.clientId = e.target.value.trim(); drive.preload(); updDrive(); };
 $('#setRoot').onchange = e => { drive.driveCfg.root = e.target.value.trim() || 'Scanner'; };
 $('#setAuto').onchange = e => { drive.driveCfg.auto = e.target.checked; };
-$('#driveIn').onclick = async () => { try { await drive.signIn(); toast('Mit Google Drive verbunden'); } catch (e) { toast(e.message, 4000); } updDrive(); if (drive.hasToken() && (await db.allDocs()).some(d => d.drivePending)) syncPending(); };
+$('#driveIn').onclick = async () => { try { await drive.signIn(); toast(drive.isPermanent() ? 'Mit Google Drive dauerhaft verbunden' : 'Mit Google Drive verbunden'); } catch (e) { toast(e.message, 6000); } updDrive(); if (drive.hasToken() && (await db.allDocs()).some(d => d.drivePending)) syncPending(); };
 $('#driveOut').onclick = () => { drive.signOut(); updDrive(); };
 $('#sigDelete').onclick = () => { if (confirm('Unterschrift löschen?')) { localStorage.removeItem('sc_sig'); openSettings(); } };
 $('#sigColor').onclick = async e => {
@@ -1235,10 +1245,13 @@ $('#sigColor').onclick = async e => {
 $('#btnScan').onclick = () => { doc = null; addFromCamera(); };
 $('#btnImport').onclick = () => { doc = null; addFromImport(); };
 $('#btnPdf').onclick = pdfMenu;
-$('#syncBanner').onclick = syncPending;
-drive.preload();
-refreshList().then(() => syncDrive());
-document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#home').offsetParent !== null) syncDrive(); });
+$('#syncBanner').onclick = () => syncPending();
+// Beim Start und beim Zurückkehren: Wartendes still hochladen (nur wenn ohne Tipp möglich), dann mit Drive abgleichen
+const background = () => syncPending({ quiet: true }).then(() => syncDrive());
+const ready = drive.preload();
+refreshList().then(() => ready).then(() => { updDrive(); refreshList(); background(); });
+document.addEventListener('visibilitychange', () => { if (!document.hidden && $('#home').offsetParent !== null) background(); });
+window.addEventListener('online', () => background());
 $('#btnSync').onclick = async () => {
   if (!drive.driveConfigured()) return toast('Google Drive ist in den Einstellungen nicht eingerichtet');
   if (!drive.hasToken()) { try { await drive.signIn(); } catch (e) { return toast(e.message, 4500); } }
