@@ -27,6 +27,34 @@ const cfg = {
   get aiModel() { return store.get('aiModel', 'standard'); },
 };
 
+// ---------- Serie: Rubrik für mehrere Scans fixieren ----------
+// { cat, count, last } – endet von selbst nach 2 Stunden ohne Scan
+const SERIE_MAX = 2 * 3600 * 1000;
+function serie() {
+  const s = store.get('serie', null);
+  if (s && s.cat && Date.now() - s.last < SERIE_MAX) return s;
+  if (s) localStorage.removeItem('sc_serie');
+  return null;
+}
+function startSerie(cat) { const s = serie(); store.set('serie', { cat, count: s && s.cat === cat ? s.count : 0, last: Date.now() }); }
+function endSerie() { localStorage.removeItem('sc_serie'); }
+function renderSerie() {
+  const s = serie();
+  const bn = $('#serieBanner');
+  bn.classList.toggle('hidden', !s);
+  if (s) {
+    bn.innerHTML = `<span>🔒</span><span>Serie: alles nach <b>${esc(s.cat)}</b><br><span class="sub">${s.count} ${s.count === 1 ? 'Scan' : 'Scans'} · Automatik pausiert · endet nach 2 Std. ohne Scan</span></span><button id="serieEnd">Beenden</button>`;
+    $('#serieEnd').onclick = () => { endSerie(); renderSerie(); toast('Serie beendet – Rubrik wird wieder automatisch gewählt'); };
+  }
+  $('#camSerie').classList.toggle('hidden', !s);
+  if (s) $('#camSerie').textContent = `🔒 Serie: ${s.cat}`;
+}
+function renderSerieRow() {
+  const on = $('#fSerie').checked;
+  $('#serieRow').classList.toggle('on', on);
+  $('#serieTxt').innerHTML = on ? `Serie <b>${esc($('#fCat').value)}</b> aktiv – nächste Scans landen auch dort` : 'Rubrik für die nächsten Scans <b>beibehalten</b>';
+}
+
 // ---------- kleine UI-Helfer ----------
 let toastT;
 function toast(msg, ms = 2600) {
@@ -134,6 +162,7 @@ async function refreshList() {
   if (catFilter && !docsCache.some(d => d.category === catFilter)) catFilter = '';
   renderCatbar();
   renderList();
+  renderSerie();
   const pend = drive.driveConfigured() ? docsCache.filter(d => d.drivePending).length : 0;
   const bn = $('#syncBanner');
   bn.classList.toggle('hidden', !pend);
@@ -328,6 +357,7 @@ function getCam() {
 function cameraUI() {
   return new Promise(resolve => {
     show('camera');
+    renderSerie();
     const video = $('#camVideo'), svg = $('#camSvg'), stage = $('#camStage');
     let stream = null, timer = null, done = false;
     $('#camHint').textContent = 'Kamera wird gestartet…';
@@ -898,7 +928,8 @@ async function openSave() {
   const allText = doc.pages.map(p => p.ocr ? p.ocr.text : '').join('\n');
   doc.suggestedCat = suggestCategory(allText, doc.fields.title);
   const cats = getCats().map(c => c.name);
-  const cat = doc.category || doc.suggestedCat;
+  const sr = serie();
+  const cat = doc.category || (sr ? sr.cat : doc.suggestedCat);
   $('#fCat').innerHTML = [...new Set([...cats, cat].filter(Boolean))].map(c => `<option>${esc(c)}</option>`).join('');
   $('#fCat').value = cat;
   $('#shareLbl').textContent = doc.kind === 'pdf' ? 'Teilen (z. B. per Mail zurück)' : 'Teilen / In Dateien sichern';
@@ -916,6 +947,9 @@ async function openSave() {
   $('#shareActions').classList.add('hidden');
   lastPdf = null;
   if (doc.aiInfo) $('#fInfo').textContent = doc.aiInfo;
+  $('#fSerie').checked = !!sr && sr.cat === cat;
+  renderSerieRow();
+  if (sr && !doc.category) $('#fInfo').textContent += ` Kategorie aus der Serie übernommen${doc.suggestedCat && doc.suggestedCat !== sr.cat ? ` (Automatik hätte „${doc.suggestedCat}“ gewählt)` : ''}.`;
   $('#btnAi').classList.toggle('hidden', !cfg.ai);
   $('#btnAi').disabled = doc.aiState === 'run';
 }
@@ -941,7 +975,7 @@ async function runAi(d) {
       if (!d.touched.date && d.fields.date) $('#fDate').value = d.fields.date;
       if (!d.touched.title) $('#fTitle').value = d.fields.title || '';
       if (!d.touched.amount) $('#fAmount').value = d.fields.amount || '';
-      if (!d.touched.cat && !d.category) {
+      if (!d.touched.cat && !d.category && !$('#fSerie').checked) {
         const allText = d.pages.map(p => p.ocr ? p.ocr.text : '').join('\n');
         d.suggestedCat = suggestCategory(allText, d.fields.title);
         if ([...$('#fCat').options].every(o => o.value !== d.suggestedCat)) $('#fCat').insertAdjacentHTML('beforeend', `<option>${esc(d.suggestedCat)}</option>`);
@@ -961,6 +995,12 @@ function updName() { $('#fName').textContent = buildName(readFields()); }
 const TOUCH = { '#fDate': 'date', '#fTitle': 'title', '#fAmount': 'amount', '#fCat': 'cat' };
 for (const id of ['#fDate', '#fTitle', '#fAmount', '#fCat']) $(id).addEventListener('input', () => {
   if (doc) (doc.touched = doc.touched || {})[TOUCH[id]] = true; updName(); $('#saveActions').classList.remove('hidden'); $('#shareActions').classList.add('hidden'); });
+$('#fSerie').addEventListener('change', () => {
+  if ($('#fSerie').checked) { startSerie($('#fCat').value); toast(`Serie gestartet: alle nächsten Scans nach „${$('#fCat').value}“`, 3500); }
+  else { endSerie(); toast('Serie beendet – Rubrik wird wieder automatisch gewählt'); }
+  renderSerieRow();
+});
+$('#fCat').addEventListener('change', () => { if ($('#fSerie').checked) startSerie($('#fCat').value); renderSerieRow(); });
 $('#saveBack').onclick = () => { doc.fields = readFields(); openEdit(); };
 
 async function finalJpeg(p) {
@@ -1012,7 +1052,9 @@ $('#btnSave').onclick = async () => {
     pdf = await buildPdf(pages, name.replace(/\.pdf$/, ''));
     }
     const tc = await loadImage(doc.kind === 'pdf' ? await finalJpeg(doc.pages[0]) : doc.pages[0].view, 240);
-    if (category && category !== doc.suggestedCat) learn(fields.title, category);
+    const sr = serie();
+    if (sr && sr.cat === category) store.set('serie', { ...sr, count: sr.count + (doc.isNew ? 1 : 0), last: Date.now() }); // Serie: nichts lernen
+    else if (category && category !== doc.suggestedCat) learn(fields.title, category);
     learnTitle(doc.meta, fields.title);
     const record = {
       id: doc.id, created: doc.created, updated: Date.now(), name, fields, category, kind: doc.kind || 'scan',
