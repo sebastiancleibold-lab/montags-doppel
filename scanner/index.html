@@ -58,6 +58,17 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .doc .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .doc .hit { color: var(--muted); font-size: 12px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc .hit mark { background: #ffe58a; color: #222; border-radius: 3px; }
+#serieBanner { margin: 0 14px 8px; padding: 10px 12px; border-radius: 12px; background: #fff4d6; border: 1px solid #f0c75e; color: #5b4300; display: flex; align-items: center; gap: 10px; font-size: 14px; }
+#serieBanner .sub { font-size: 12px; opacity: .8; }
+#serieBanner button { margin-left: auto; font-weight: 700; color: #7a5800; padding: 8px 12px; border-radius: 9px; background: #ffe9a8; white-space: nowrap; flex: none; }
+@media (prefers-color-scheme: dark) { #serieBanner { background: #3a2f12; border-color: #7a6220; color: #ffe3a0; } #serieBanner button { background: #5a4818; color: #ffe3a0; } }
+.lockrow { display: flex; align-items: center; gap: 10px; margin: -2px 0 12px; padding: 10px 12px; border-radius: 10px; background: var(--accent-soft); font-size: 14px; cursor: pointer; }
+.lockrow.on { background: #fff4d6; color: #5b4300; }
+@media (prefers-color-scheme: dark) { .lockrow.on { background: #3a2f12; color: #ffe3a0; } }
+.sw { -webkit-appearance: none; appearance: none; margin: 0 0 0 auto; width: 46px; height: 28px; border-radius: 999px; background: #c9ccd3; position: relative; flex: none; transition: background .15s; cursor: pointer; }
+.sw::after { content: ''; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px #0003; transition: left .15s; }
+.sw:checked { background: #2fa35a; } .sw:checked::after { left: 21px; }
+#camSerie { align-self: center; margin-top: 8px; padding: 5px 12px; border-radius: 999px; background: #ffe9a8; color: #5b4300; font-size: 13px; font-weight: 600; }
 #syncBanner { margin: 0 14px 8px; padding: 11px 14px; border-radius: 12px; background: var(--accent-soft); color: var(--accent); font-weight: 600; font-size: 14px; text-align: left; }
 .catbar { display: flex; gap: 6px; padding: 0 14px 8px; overflow-x: auto; scrollbar-width: none; }
 .catbar button { padding: 6px 12px; border-radius: 999px; border: 1px solid var(--line); background: var(--card); font-size: 13px; font-weight: 600; white-space: nowrap; color: var(--muted); }
@@ -189,6 +200,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 <section id="home" class="view">
   <div class="top"><h1>Scanner</h1><button class="icon-btn" id="btnSync" aria-label="Mit Google Drive abgleichen"><svg class="i"><use href="#i-cloud"/></svg></button><button class="icon-btn" id="btnSettings" aria-label="Einstellungen"><svg class="i"><use href="#i-gear"/></svg></button></div>
   <div class="search"><svg class="i"><use href="#i-search"/></svg><input id="q" type="search" placeholder="Dokumente und Text durchsuchen" autocomplete="off"></div>
+  <div id="serieBanner" class="hidden"></div>
   <button id="syncBanner" class="hidden"></button>
   <div class="catbar" id="catbar"></div>
   <div id="list"></div>
@@ -202,6 +214,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 <!-- Kamera -->
 <section id="camera" class="view dark hidden">
   <div class="stage" id="camStage" style="background:#000"><video id="camVideo" playsinline muted autoplay></video><svg id="camSvg"></svg></div>
+  <div id="camSerie" class="hidden"></div>
   <div class="hint" id="camHint" style="padding-top:8px"></div>
   <div class="cambar">
     <button class="link-btn" id="camCancel">Abbrechen</button>
@@ -257,6 +270,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
       <label class="field"><span>Titel (Aussteller, Inhalt)</span><input id="fTitle" placeholder="z. B. Telekom" autocapitalize="words"></label>
       <label class="field"><span>Betrag brutto in € (leer lassen, wenn keiner)</span><input id="fAmount" inputmode="decimal" placeholder="z. B. 23,95"></label>
       <label class="field"><span>Kategorie</span><select id="fCat"></select></label>
+      <label class="lockrow" id="serieRow"><span>🔒</span><span id="serieTxt"></span><input type="checkbox" class="sw" id="fSerie" aria-label="Rubrik für die nächsten Scans beibehalten"></label>
       <div class="fname" id="fName"></div>
       <p class="small" id="fInfo"></p>
       <button class="btn hidden" id="btnAi" style="width:100%;margin-top:6px">Mit lokaler KI benennen (langsam)</button>
