@@ -17,12 +17,57 @@ export const driveCfg = {
 };
 
 export const driveConfigured = () => !!driveCfg.clientId;
-export const hasToken = () => { const t = get('token', null); return !!(t && t.exp > Date.now() + 60000 && t.sc && t.sc.includes(READ)); };
+const validToken = () => { const t = get('token', null); return !!(t && t.exp > Date.now() + 60000 && t.sc && t.sc.includes(READ)); };
+// „verbunden“ = gültiges Zugriffs-Token ODER dauerhafte Anmeldung (Refresh-Token), dann braucht es keinen Tipp/Popup
+export const hasToken = () => validToken() || !!get('refresh', null);
+export const isPermanent = () => !!get('refresh', null);
 export const lastSync = () => get('lastSync', 0);
 export function signOut() {
-  const t = get('token', null);
-  set('token', null); set('folders', {});
-  if (t && window.google && google.accounts) google.accounts.oauth2.revoke(t.v, () => {});
+  const t = get('token', null), rt = get('refresh', null);
+  set('token', null); set('refresh', null); set('folders', {});
+  if (window.google && google.accounts) { if (rt) google.accounts.oauth2.revoke(rt, () => {}); else if (t) google.accounts.oauth2.revoke(t.v, () => {}); }
+}
+
+// ---- Token-Server (Supabase-Funktion) für die dauerhafte Anmeldung ----
+const cfg = () => window.SCANNER_CONFIG || {};
+let server = null; // null = unbekannt, true/false nach Ping
+async function callServer(body) {
+  const r = await fetch(cfg().googleTokenUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', apikey: cfg().supabaseKey || '', ...(cfg().supabaseKey && !cfg().supabaseKey.startsWith('sb_') ? { Authorization: 'Bearer ' + cfg().supabaseKey } : {}) },
+    body: JSON.stringify(body),
+  });
+  let j = {}; try { j = await r.json(); } catch {}
+  return { ok: r.ok, status: r.status, j };
+}
+async function pingServer() {
+  if (!cfg().googleTokenUrl) return (server = false);
+  try { const { ok, j } = await callServer({ ping: true }); server = !!(ok && j.ok && j.secret); }
+  catch { server = false; }
+  return server;
+}
+export const permanentAvailable = () => server === true;
+
+// neues Zugriffs-Token per Refresh-Token, ganz ohne Popup
+let refreshing = null;
+async function refresh() {
+  const rt = get('refresh', null);
+  if (!rt) return false;
+  if (!refreshing) refreshing = (async () => {
+    let res;
+    try { res = await callServer({ refresh_token: rt }); }
+    catch { throw new Error('Keine Verbindung zu Google – das Dokument bleibt gespeichert und wird später hochgeladen'); }
+    const { ok, j } = res;
+    if (ok && j.access_token) { set('token', { v: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, sc: j.scope || '' }); return true; }
+    if (j.error === 'invalid_grant') { set('refresh', null); set('token', null); return false; } // widerrufen/abgelaufen -> neu anmelden
+    throw new Error('Google-Anmeldung gerade nicht möglich (' + (j.error || res.status) + ')');
+  })().finally(() => { refreshing = null; });
+  return refreshing;
+}
+async function accessToken(force) {
+  if (!force && validToken()) return get('token', null).v;
+  if (await refresh()) return get('token', null).v;
+  const e = new Error('Google-Anmeldung nötig'); e.auth = true; throw e;
 }
 
 function loadGsi() {
@@ -33,13 +78,41 @@ function loadGsi() {
     document.head.appendChild(s);
   });
 }
-// vorab laden, damit der Anmelde-Tipp direkt ein Popup öffnen darf
-export function preload() { if (driveConfigured()) loadGsi().catch(() => {}); }
+// vorab laden, damit der Anmelde-Tipp direkt ein Popup öffnen darf; prüft auch, ob die dauerhafte Anmeldung eingerichtet ist
+export function preload() { if (driveConfigured()) { loadGsi().catch(() => {}); if (server === null) pingServer(); } return pingDone(); }
+const pingDone = async () => { while (server === null && cfg().googleTokenUrl && driveConfigured()) await new Promise(r => setTimeout(r, 100)); return server; };
 
 // muss direkt aus einem Tipp heraus aufgerufen werden (Popup)
 export function signIn() {
   return new Promise((res, rej) => {
     if (!(window.google && google.accounts && google.accounts.oauth2)) { loadGsi().then(() => rej(new Error('Bitte nochmal tippen'))).catch(rej); return; }
+    const error_callback = e => rej(new Error(e && e.type === 'popup_closed' ? 'Anmeldung abgebrochen' : 'Anmeldung fehlgeschlagen'));
+    if (server === true) {
+      // dauerhafte Anmeldung: Code -> Refresh-Token über die Supabase-Funktion
+      const c = google.accounts.oauth2.initCodeClient({
+        client_id: driveCfg.clientId, scope: SCOPE, ux_mode: 'popup', include_granted_scopes: true,
+        callback: async r => {
+          if (r.error) return rej(new Error(r.error_description || r.error));
+          if (!(r.scope || '').includes(READ)) return rej(new Error('Bitte bei Google auch den Lesezugriff erlauben (für den Abgleich).'));
+          try {
+            const { ok, j } = await callServer({ code: r.code });
+            if (!ok || !j.access_token) return rej(new Error('Anmeldung fehlgeschlagen (' + (j.error_description || j.error || 'Server') + ')'));
+            set('token', { v: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000, sc: j.scope || r.scope || '' });
+            if (j.refresh_token) { set('refresh', j.refresh_token); return res(); }
+            // Google gibt das dauerhafte Token nur bei einer neuen Zustimmung heraus: alte Freigabe zurücknehmen, einmal neu anmelden
+            if (!get('refresh', null)) {
+              google.accounts.oauth2.revoke(j.access_token, () => {});
+              set('token', null);
+              return rej(new Error('Einmalig: bitte nochmal auf „Bei Google anmelden“ tippen und alles erlauben – danach bleibt die Verbindung dauerhaft.'));
+            }
+            res();
+          } catch (e) { rej(new Error('Anmeldung fehlgeschlagen: ' + e.message)); }
+        },
+        error_callback,
+      });
+      c.requestCode();
+      return;
+    }
     const c = google.accounts.oauth2.initTokenClient({
       client_id: driveCfg.clientId, scope: SCOPE,
       callback: r => {
@@ -48,17 +121,23 @@ export function signIn() {
         if (!(r.scope || '').includes(READ)) return rej(new Error('Bitte bei Google auch den Lesezugriff erlauben (für den Abgleich).'));
         res();
       },
-      error_callback: e => rej(new Error(e && e.type === 'popup_closed' ? 'Anmeldung abgebrochen' : 'Anmeldung fehlgeschlagen')),
+      error_callback,
     });
     c.requestAccessToken({ prompt: '', include_granted_scopes: true });
   });
 }
 
+async function authFetch(url, opts = {}) {
+  let r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + await accessToken() } });
+  if (r.status === 401) {
+    set('token', null);
+    if (isPermanent()) r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + await accessToken(true) } });
+    if (r.status === 401) { const e = new Error('Google-Anmeldung abgelaufen'); e.auth = true; throw e; }
+  }
+  return r;
+}
 async function api(url, opts = {}) {
-  const t = get('token', null);
-  if (!t) throw new Error('Nicht bei Google angemeldet');
-  const r = await fetch(url, { ...opts, headers: { ...(opts.headers || {}), Authorization: 'Bearer ' + t.v } });
-  if (r.status === 401) { set('token', null); throw new Error('Google-Anmeldung abgelaufen'); }
+  const r = await authFetch(url, opts);
   if (!r.ok) throw new Error('Google Drive: ' + r.status + ' ' + (await r.text()).slice(0, 120));
   return r.json();
 }
@@ -139,10 +218,7 @@ export async function listAll() {
   return { files, folders };
 }
 export async function download(id) {
-  const t = get('token', null);
-  if (!t) throw new Error('Nicht bei Google angemeldet');
-  const r = await fetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`, { headers: { Authorization: 'Bearer ' + t.v } });
-  if (r.status === 401) { set('token', null); throw new Error('Google-Anmeldung abgelaufen'); }
+  const r = await authFetch(`https://www.googleapis.com/drive/v3/files/${id}?alt=media`);
   if (!r.ok) throw new Error('Google Drive: ' + r.status);
   return r.blob();
 }

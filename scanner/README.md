@@ -17,3 +17,7 @@ Bibliotheken liegen in `vendor/` (tesseract.js 5, tesseract.js-core, deu.trained
 ## Lokale KI-Benennung (Test)
 
 Einstellungen → „Lokale KI-Benennung (Test)“. Ein kleines Sprachmodell (Qwen 2.5 über WebLLM, `vendor/webllm/`) läuft per WebGPU im Browser (iPhone ab iOS 26) in `ai-worker.js` und liest aus dem OCR-Text Datum, Aussteller, Inhalt, Sitz (MUC/LPZ) und Bruttobetrag nach dem Schema `YYYYMMDD_Titel_Betrag.pdf`. `ai.js` prüft die Antwort gegen den Text (Datum und Betrag müssen dort vorkommen) und fällt sonst auf die Regel-Erkennung in `ocr.js` zurück. Gelernte Titel je Absender haben Vorrang. Fremdwährung wird zum EZB-Kurs des Belegdatums umgerechnet (frankfurter.app). Das Modell wird einmalig von Hugging Face geladen und im Browser-Cache (`webllm/*`) gehalten; „Modell löschen“ gibt den Platz frei. Ausschalten = bisheriges Verhalten.
+
+## Dauerhafte Google-Anmeldung
+
+Ohne Hilfe vom Server gibt Google einer Web-App nur Zugriffs-Tokens für 1 Stunde. Die Supabase-Funktion `supabase/functions/google-token` (Secret `GOOGLE_CLIENT_SECRET`, JWT-Prüfung aus) tauscht den Anmeldecode einmalig gegen ein Refresh-Token; danach holt `drive.js` neue Tokens still im Hintergrund. Ist die Funktion nicht erreichbar, läuft die bisherige stündliche Anmeldung. Gespeichert wird immer zuerst auf dem Gerät; Wartendes wird beim Start, beim Zurückkehren in die App und bei Netz automatisch hochgeladen. Voraussetzung: OAuth-Zustimmungsbildschirm in der Google Cloud Console auf „In Produktion“ (im Testmodus verfallen Freigaben nach 7 Tagen).
