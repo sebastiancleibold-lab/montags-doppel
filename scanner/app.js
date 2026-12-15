@@ -632,12 +632,15 @@ function renderThumbs() {
   const add = document.createElement('button');
   add.className = 'thumb add'; add.setAttribute('aria-label', 'Seite hinzufügen');
   add.innerHTML = '<svg class="i"><use href="#i-plus"/></svg>';
-  add.onclick = async () => {
-    await menu([{ label: 'Weitere Seite fotografieren', icon: 'i-cam', run: () => addFromCamera() }, { label: 'Aus Fotos hinzufügen', icon: 'i-img', run: () => addFromImport() }]);
-  };
+  add.onclick = () => addFromCamera(); // Plus = direkt weitere Seite scannen
   if (doc.kind !== 'pdf') box.appendChild(add);
-  const on = box.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  // Seltener gebraucht: Seite aus Fotos hinzufügen (kleiner Knopf ganz rechts, außerhalb der Seitenleiste)
+  $('#tImp').classList.toggle('hidden', doc.kind === 'pdf');
+  // bei der letzten Seite das Plus mit ins Bild holen
+  const on = cur === doc.pages.length - 1 && doc.kind !== 'pdf' ? add : box.querySelector('.on');
+  if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
+$('#tImp').onclick = () => addFromImport();
 new ResizeObserver(() => { if (current === 'edit' && doc) renderEditPage(); }).observe($('#pageWrap'));
 
 $('#tRot').onclick = async () => {
