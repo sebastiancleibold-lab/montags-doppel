@@ -188,6 +188,10 @@ function renderList() {
   for (const u of list._urls || []) URL.revokeObjectURL(u);
   list._urls = [];
   const items = docsCache.filter(d => (!catFilter || d.category === catFilter)).filter(d => !q || d.name.toLowerCase().includes(q) || (d.text || '').toLowerCase().includes(q));
+  // dezenter Zähler: passt sich an gewählte Rubrik und Suche an
+  const cnt = $('#docCount');
+  cnt.classList.toggle('hidden', !docsCache.length);
+  cnt.textContent = `${items.length} ${items.length === 1 ? 'Dokument' : 'Dokumente'}${catFilter ? ` in ${catFilter}` : ''}${q ? ' gefunden' : ''}`;
   if (!docsCache.length) {
     list.innerHTML = `<div class="empty"><b>Noch keine Dokumente</b>Tippe auf „Scannen“, fotografiere ein Blatt und die App schneidet es automatisch zu.</div>`;
     return;
