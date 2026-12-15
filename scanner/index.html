@@ -132,8 +132,12 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .thumb img { width: 100%; height: 100%; object-fit: cover; }
 .thumb span { position: absolute; bottom: 1px; right: 3px; font-size: 11px; color: #fff; text-shadow: 0 0 3px #000; }
 .thumb.add { display: grid; place-items: center; background: rgba(255,255,255,.08); color: #c9d1e1; border: 1.5px dashed #56607a; }
-.thumb.add.imp { width: 34px; height: 44px; align-self: center; color: #8a93a8; border-style: solid; border-color: #3c4458; }
-.thumb.add.imp .i { width: 16px; height: 16px; }
+.thumb.add:not(.imp) { width: 84px; height: 60px; }
+.thumb.add:not(.imp) .i { width: 32px; height: 32px; }
+.thumbrow { display: flex; align-items: center; }
+.thumbrow .thumbs { flex: 1; min-width: 0; }
+.thumb.add.imp { width: 42px; height: 42px; margin: 0 12px 0 16px; color: #8a93a8; background: #1c2130; border-style: solid; border-color: #3c4458; }
+.thumb.add.imp .i { width: 18px; height: 18px; }
 
 /* Formulare */
 .sheet { flex: 1; overflow-y: auto; padding: 4px 16px calc(var(--sb) + 24px); }
@@ -244,7 +248,7 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
     <button class="tool" id="tSign"><svg class="i"><use href="#i-sign"/></svg>Unterschrift</button>
     <button class="tool" id="tDel"><svg class="i"><use href="#i-trash"/></svg>Löschen</button>
   </div>
-  <div class="thumbs" id="thumbs"></div>
+  <div class="thumbrow"><div class="thumbs" id="thumbs"></div><button class="thumb add imp" id="tImp" aria-label="Seite aus Fotos hinzufügen" title="Aus Fotos hinzufügen"><svg class="i"><use href="#i-img"/></svg></button></div>
   <div style="height: calc(var(--sb) + 6px)"></div>
 </section>
 

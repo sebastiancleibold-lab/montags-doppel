@@ -633,14 +633,14 @@ function renderThumbs() {
   add.className = 'thumb add'; add.setAttribute('aria-label', 'Seite hinzufügen');
   add.innerHTML = '<svg class="i"><use href="#i-plus"/></svg>';
   add.onclick = () => addFromCamera(); // Plus = direkt weitere Seite scannen
-  // Seltener gebraucht: Seite aus Fotos hinzufügen (kleiner Knopf daneben)
-  const imp = document.createElement('button');
-  imp.className = 'thumb add imp'; imp.setAttribute('aria-label', 'Seite aus Fotos hinzufügen'); imp.title = 'Aus Fotos hinzufügen';
-  imp.innerHTML = '<svg class="i"><use href="#i-img"/></svg>';
-  imp.onclick = () => addFromImport();
-  if (doc.kind !== 'pdf') { box.appendChild(add); box.appendChild(imp); }
-  const on = box.querySelector('.on'); if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+  if (doc.kind !== 'pdf') box.appendChild(add);
+  // Seltener gebraucht: Seite aus Fotos hinzufügen (kleiner Knopf ganz rechts, außerhalb der Seitenleiste)
+  $('#tImp').classList.toggle('hidden', doc.kind === 'pdf');
+  // bei der letzten Seite das Plus mit ins Bild holen
+  const on = cur === doc.pages.length - 1 && doc.kind !== 'pdf' ? add : box.querySelector('.on');
+  if (on) on.scrollIntoView({ inline: 'nearest', block: 'nearest' });
 }
+$('#tImp').onclick = () => addFromImport();
 new ResizeObserver(() => { if (current === 'edit' && doc) renderEditPage(); }).observe($('#pageWrap'));
 
 $('#tRot').onclick = async () => {
