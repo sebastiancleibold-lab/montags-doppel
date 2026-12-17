@@ -614,7 +614,114 @@ function renderEditPage() {
   if (!p) { wrap.innerHTML = ''; return; }
   const { box, dispH } = pageBox(p, wrap);
   for (const m of p.marks) box.appendChild(markEl(m, dispH, color()));
+  if (zoom.id !== p.id) zoom = { id: p.id, s: 1, tx: 0, ty: 0 };
+  zoom.box = box; zoom.bw = box.offsetWidth; zoom.bh = box.offsetHeight;
+  applyZoom();
 }
+
+// ---------- Zoom in der Seitenansicht (zwei Finger aufziehen, Doppeltippen) ----------
+// Die Seite wird wirklich größer gezeichnet (Breite/Höhe statt CSS-Skalierung), damit sie auf dem iPhone scharf bleibt.
+let zoom = { id: null, s: 1, tx: 0, ty: 0 };
+const ZMAX = 8;
+function applyZoom() {
+  const z = zoom, box = z.box, wrap = $('#pageWrap');
+  if (!box || !box.isConnected) return;
+  const W = wrap.clientWidth, H = wrap.clientHeight;
+  if (z.s <= 1.001) {
+    z.s = 1; z.tx = 0; z.ty = 0;
+    box.style.position = ''; box.style.left = ''; box.style.top = '';
+    box.style.width = z.bw + 'px'; box.style.height = z.bh + 'px';
+  } else {
+    const w = z.bw * z.s, h = z.bh * z.s;
+    // verschieben nur so weit, dass kein unnötiger Rand entsteht
+    z.tx = w > W ? Math.min(0, Math.max(W - w, z.tx)) : (W - w) / 2;
+    z.ty = h > H ? Math.min(0, Math.max(H - h, z.ty)) : (H - h) / 2;
+    box.style.position = 'absolute'; box.style.left = z.tx + 'px'; box.style.top = z.ty + 'px';
+    box.style.width = w + 'px'; box.style.height = h + 'px';
+  }
+  const p = doc && doc.pages[cur];
+  if (p) box.querySelectorAll('.mark.txt').forEach((el, i) => {
+    const m = p.marks.filter(m => m.type !== 'sig')[i]; if (m) el.style.fontSize = m.size * box.offsetHeight + 'px';
+  });
+  const pill = $('#zoomPill');
+  pill.classList.toggle('hidden', z.s === 1);
+  pill.textContent = Math.round(z.s * 100) + ' %  ✕';
+}
+// aktuelle Lage der Seite (linke obere Ecke) im Seitenbereich
+function zoomOrigin() {
+  const z = zoom, wrap = $('#pageWrap');
+  if (z.s > 1) return { x: z.tx, y: z.ty };
+  return { x: (wrap.clientWidth - z.bw) / 2, y: (wrap.clientHeight - z.bh) / 2 };
+}
+// auf Faktor s zoomen, wobei der Punkt (mx,my) im Seitenbereich an Ort und Stelle bleibt
+function zoomAt(s, mx, my, from) {
+  const z = zoom, o = from || { ...zoomOrigin(), s: z.s };
+  const lx = (mx - o.x) / o.s, ly = (my - o.y) / o.s;
+  z.s = Math.min(ZMAX, Math.max(1, s));
+  z.tx = mx - lx * z.s; z.ty = my - ly * z.s;
+  applyZoom();
+}
+(() => {
+  const stage = $('#pageWrap').parentElement, wrap = $('#pageWrap');
+  const pts = new Map();
+  let pinch = null, pan = null, lastTap = 0;
+  const loc = e => { const r = wrap.getBoundingClientRect(); return { x: e.clientX - r.left, y: e.clientY - r.top }; };
+  const startPinch = () => {
+    const [a, b] = [...pts.values()];
+    const o = zoomOrigin();
+    pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) || 1, mx: (a.x + b.x) / 2, my: (a.y + b.y) / 2, from: { x: o.x, y: o.y, s: zoom.s } };
+    pan = null;
+  };
+  stage.addEventListener('pointerdown', e => {
+    if (!zoom.box || e.target.id === 'zoomPill') return;
+    pts.set(e.pointerId, loc(e));
+    try { stage.setPointerCapture(e.pointerId); } catch (_) {}
+    if (pts.size === 2) startPinch();
+    else if (pts.size === 1) {
+      const p = loc(e), now = Date.now();
+      if (now - lastTap < 300) { // Doppeltippen: hinein- bzw. zurückzoomen
+        lastTap = 0;
+        if (zoom.s > 1) { zoom.s = 1; applyZoom(); } else zoomAt(2.5, p.x, p.y);
+        return;
+      }
+      lastTap = now;
+      pan = { x: p.x, y: p.y, tx: zoom.tx, ty: zoom.ty };
+    }
+  });
+  stage.addEventListener('pointermove', e => {
+    if (!pts.has(e.pointerId)) return;
+    pts.set(e.pointerId, loc(e));
+    if (pinch && pts.size >= 2) {
+      const [a, b] = [...pts.values()];
+      const d = Math.hypot(a.x - b.x, a.y - b.y);
+      const mx = (a.x + b.x) / 2, my = (a.y + b.y) / 2;
+      // Zoomfaktor aus Fingerabstand, Verschieben aus der Bewegung der Fingermitte
+      const s = Math.min(ZMAX, Math.max(1, pinch.from.s * d / pinch.d));
+      const lx = (pinch.mx - pinch.from.x) / pinch.from.s, ly = (pinch.my - pinch.from.y) / pinch.from.s;
+      zoom.s = s; zoom.tx = mx - lx * s; zoom.ty = my - ly * s;
+      applyZoom();
+    } else if (pan && zoom.s > 1) {
+      const p = pts.get(e.pointerId);
+      if (Math.abs(p.x - pan.x) + Math.abs(p.y - pan.y) > 6) lastTap = 0;
+      zoom.tx = pan.tx + p.x - pan.x; zoom.ty = pan.ty + p.y - pan.y;
+      applyZoom();
+    }
+  });
+  const end = e => {
+    if (!pts.delete(e.pointerId)) return;
+    if (pts.size === 2) startPinch();
+    else if (pts.size === 1) { // ein Finger bleibt: weiter verschieben
+      pinch = null; lastTap = 0;
+      const p = [...pts.values()][0];
+      pan = { x: p.x, y: p.y, tx: zoom.tx, ty: zoom.ty };
+    } else { pinch = null; pan = null; }
+  };
+  stage.addEventListener('pointerup', end);
+  stage.addEventListener('pointercancel', end);
+  // Safari: eigene Seitenzoom-Geste unterdrücken
+  for (const ev of ['gesturestart', 'gesturechange']) stage.addEventListener(ev, e => e.preventDefault());
+  $('#zoomPill').onclick = () => { zoom.s = 1; applyZoom(); };
+})();
 function color() { return cfg.color; }
 function markEl(m, dispH, col) {
   const el = document.createElement('div');
