@@ -705,6 +705,16 @@ function zoomAt(s, mx, my, from) {
       if (Math.abs(p.x - pan.x) + Math.abs(p.y - pan.y) > 6) lastTap = 0;
       zoom.tx = pan.tx + p.x - pan.x; zoom.ty = pan.ty + p.y - pan.y;
       applyZoom();
+    } else if (pan && zoom.s === 1 && pts.size === 1) { // Wischen: Seite folgt dem Finger
+      const p = pts.get(e.pointerId), dx = p.x - pan.x;
+      if (Math.abs(dx) + Math.abs(p.y - pan.y) > 6) lastTap = 0;
+      if (!pan.swipe && Math.abs(dx) > 10 && Math.abs(dx) > Math.abs(p.y - pan.y)) pan.swipe = true;
+      if (pan.swipe) {
+        const edge = (dx > 0 && cur === 0) || (dx < 0 && cur === doc.pages.length - 1);
+        pan.dx = dx;
+        zoom.box.style.transition = 'none';
+        zoom.box.style.transform = `translateX(${edge ? dx / 3 : dx}px)`; // am Rand nur federn
+      }
     }
   });
   const end = e => {
@@ -714,8 +724,27 @@ function zoomAt(s, mx, my, from) {
       pinch = null; lastTap = 0;
       const p = [...pts.values()][0];
       pan = { x: p.x, y: p.y, tx: zoom.tx, ty: zoom.ty };
-    } else { pinch = null; pan = null; }
+    } else {
+      if (pan && pan.swipe) finishSwipe(pan.dx || 0);
+      pinch = null; pan = null;
+    }
   };
+  function finishSwipe(dx) {
+    const box = zoom.box, W = wrap.clientWidth;
+    const dir = dx < -50 ? 1 : dx > 50 ? -1 : 0, next = cur + dir;
+    if (!dir || next < 0 || next >= doc.pages.length) { // zurückschnappen
+      box.style.transition = 'transform .2s ease-out'; box.style.transform = '';
+      return;
+    }
+    box.style.transition = 'transform .15s ease-in';
+    box.style.transform = `translateX(${-dir * W}px)`;
+    setTimeout(() => {
+      cur = next; renderFilters(); renderEditPage(); renderThumbs();
+      const nb = zoom.box; // neue Seite von der anderen Seite hereinschieben
+      nb.style.transition = 'none'; nb.style.transform = `translateX(${dir * W * 0.6}px)`;
+      requestAnimationFrame(() => requestAnimationFrame(() => { nb.style.transition = 'transform .18s ease-out'; nb.style.transform = ''; }));
+    }, 150);
+  }
   stage.addEventListener('pointerup', end);
   stage.addEventListener('pointercancel', end);
   // Safari: eigene Seitenzoom-Geste unterdrücken
