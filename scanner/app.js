@@ -217,11 +217,79 @@ function renderList() {
     el.onclick = () => openDoc(d.id);
     let pressT;
     el.addEventListener('contextmenu', e => e.preventDefault());
-    el.addEventListener('pointerdown', () => { pressT = setTimeout(() => docMenu(d), 550); });
+    el.addEventListener('pointerdown', () => { if (!(swipeOpen && swipeOpen.id === d.id)) pressT = setTimeout(() => docMenu(d), 550); });
     for (const ev of ['pointerup', 'pointerleave', 'pointercancel', 'pointermove']) el.addEventListener(ev, () => clearTimeout(pressT));
-    list.appendChild(el);
+    list.appendChild(swipeRow(el, d));
   }
 }
+
+// ---------- Nach links wischen: roter Löschknopf (erst der Tipp darauf löscht) ----------
+const SWIPE_W = 96;
+let swipeOpen = null;     // { id, close } der gerade aufgezogenen Zeile
+let swipeAte = false;     // Tipp gehört zur Wischgeste: nicht als Öffnen/Teilen werten
+function swipeRow(el, d) {
+  const row = document.createElement('div');
+  row.className = 'swipe';
+  const del = document.createElement('button');
+  del.className = 'swipe-del'; del.tabIndex = -1;
+  del.setAttribute('aria-label', `${d.name} löschen`);
+  del.innerHTML = '<svg class="i"><use href="#i-trash"/></svg><span>Löschen</span>';
+  row.append(del, el);
+  let x = 0, start = null;
+  const move = (nx, anim) => {
+    if (!nx && (!anim || !x)) row.classList.remove('show');
+    x = nx;
+    el.style.transition = anim ? 'transform .2s ease-out' : 'none';
+    el.style.transform = nx ? `translateX(${nx}px)` : '';
+    if (nx) row.classList.add('show');
+  };
+  const close = () => { if (swipeOpen && swipeOpen.row === row) swipeOpen = null; del.tabIndex = -1; move(0, true); };
+  const open = anim => { swipeOpen = { id: d.id, row, close }; del.tabIndex = 0; move(-SWIPE_W, anim); };
+  // Rot erst wieder verstecken, wenn die Zeile ganz zu ist
+  el.addEventListener('transitionend', () => { if (!x) row.classList.remove('show'); });
+  el.addEventListener('dragstart', e => e.preventDefault());
+  el.addEventListener('pointerdown', e => {
+    if (!e.isPrimary || e.button || deleted.has(d.id)) return;
+    start = { x: e.clientX, y: e.clientY, x0: x, on: false };
+  });
+  el.addEventListener('pointermove', e => {
+    if (!start || !e.isPrimary) return;
+    const dx = e.clientX - start.x, dy = e.clientY - start.y;
+    if (!start.on) {
+      if (Math.abs(dx) < 10 && Math.abs(dy) < 10) return;
+      if (Math.abs(dx) <= Math.abs(dy)) { start = null; return; } // senkrecht: Liste scrollt
+      start.on = true; start.x += Math.sign(dx) * 10;
+      try { el.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    const nx = Math.min(0, start.x0 + e.clientX - start.x);
+    move(nx < -SWIPE_W ? -SWIPE_W + (nx + SWIPE_W) / 4 : nx, false); // darüber hinaus nur federn
+  });
+  const end = e => {
+    if (!start || !e.isPrimary) return;
+    const s = start; start = null;
+    if (!s.on) { if (s.x0 && e.type === 'pointerup') { swipeAte = true; close(); } return; } // Tipp auf offene Zeile schließt sie
+    swipeAte = true;
+    const wasOpen = s.x0 < 0;
+    if (e.type === 'pointercancel' ? wasOpen : x < (wasOpen ? -SWIPE_W * 0.7 : -SWIPE_W * 0.4)) open(true); else close();
+  };
+  el.addEventListener('pointerup', end);
+  el.addEventListener('pointercancel', end);
+  del.onclick = async () => {
+    if (deleted.has(d.id)) return;
+    row.classList.add('busy');
+    if (await deleteDoc(d, true)) return;
+    row.classList.remove('busy'); close();
+  };
+  if (deleted.has(d.id)) row.classList.add('busy');
+  if (swipeOpen && swipeOpen.id === d.id) open(false); // Liste wurde neu gezeichnet: Zeile bleibt offen
+  return row;
+}
+document.addEventListener('pointerdown', e => {
+  swipeAte = false;
+  if (swipeOpen && !swipeOpen.row.contains(e.target)) { swipeOpen.close(); swipeAte = true; }
+}, true);
+$('#list').addEventListener('click', e => { if (swipeAte) { swipeAte = false; e.stopPropagation(); e.preventDefault(); } }, true);
+
 async function docMenu(d) {
   const v = await menu([{ label: 'Öffnen', value: 'open', icon: 'i-crop' }, { label: 'Teilen', value: 'share', icon: 'i-share' }, { label: 'Löschen', value: 'del', icon: 'i-trash' }]);
   if (v === 'open') openDoc(d.id);
@@ -260,19 +328,43 @@ async function fetchRemote(d) {
     busy(false); toast('Laden aus Drive fehlgeschlagen: ' + e.message, 5000); return null;
   }
 }
-async function deleteDoc(d) {
-  const inDrive = d.drive && d.drive.id;
-  if (!confirm(`„${d.name}“ löschen?${inDrive ? ' Die Datei wird auch in Google Drive in den Papierkorb gelegt.' : ''}`)) return;
-  if (inDrive) {
-    if (!drive.hasToken()) { try { await drive.signIn(); } catch (e) { toast('Bitte bei Google anmelden, damit die Datei auch in Drive gelöscht wird.', 4500); return; } }
-    try { await drive.trash(d.drive.id); }
-    catch (e) {
-      // fremde Datei (nicht von der App hochgeladen): darf die App nicht löschen, wird nur ausgeblendet
-      if (!/403|404/.test(e.message)) { toast('Löschen in Drive fehlgeschlagen: ' + e.message, 5000); return; }
-      if (/403/.test(e.message)) { const h = store.get('hiddenDrive', []); h.push(d.drive.id); store.set('hiddenDrive', h); toast('In Drive bleibt die Datei erhalten (nicht von der App angelegt), in der App ist sie ausgeblendet.', 5000); }
+// Gelöschte Einträge (Dokument- und Drive-ID -> Zeitpunkt), damit ein gleichzeitig laufender Upload oder Abgleich sie nicht zurückholt
+const deleted = new Map();
+// confirmed: schon bestätigt (Wischen + roter Knopf), sonst wird nachgefragt. Ergebnis: true = gelöscht
+async function deleteDoc(d, confirmed = false) {
+  if (!confirmed && !confirm(`„${d.name}“ löschen?${d.drive && d.drive.id ? ' Die Datei wird auch in Google Drive in den Papierkorb gelegt.' : ''}`)) return false;
+  const signIn = d.drive && d.drive.id && !drive.hasToken() ? drive.signIn() : null; // Popup muss direkt im Tipp starten
+  deleted.set(d.id, Date.now());
+  let driveId = null, msg = 'Gelöscht';
+  try {
+    if (signIn) { try { await signIn; } catch (e) { toast('Nicht gelöscht: Bitte bei Google anmelden, damit die Datei auch in Drive gelöscht wird.', 4500); throw e; } }
+    const now = await db.getDoc(d.id); // inzwischen im Hintergrund hochgeladen?
+    driveId = ((now && now.drive) || d.drive || {}).id || null;
+    if (driveId) {
+      deleted.set(driveId, Date.now());
+      try { await drive.trash(driveId); msg = 'Gelöscht, auch in Google Drive (dort 30 Tage im Papierkorb)'; }
+      catch (e) {
+        const code = (String(e.message).match(/^Google Drive: (\d+)/) || [])[1];
+        if (code === '403') {
+          // fremde Datei (nicht von der App hochgeladen): darf die App nicht löschen, wird nur ausgeblendet
+          const h = store.get('hiddenDrive', []); h.push(driveId); store.set('hiddenDrive', h);
+          msg = 'In Drive bleibt die Datei erhalten (nicht von der App angelegt), in der App ist sie ausgeblendet.';
+        } else if (code !== '404') { // 404: in Drive schon weg
+          toast(e.auth ? 'Nicht gelöscht: Google-Anmeldung nötig. Bitte nochmal löschen und anmelden.'
+            : code ? 'Nicht gelöscht: ' + e.message : 'Nicht gelöscht: Google Drive ist gerade nicht erreichbar. Bitte später nochmal versuchen.', 5000);
+          throw e;
+        }
+      }
     }
+    try { await db.deleteDoc(d.id); } catch (e) { toast('Löschen auf dem Gerät fehlgeschlagen: ' + e.message, 5000); throw e; }
+  } catch (e) {
+    deleted.delete(d.id); if (driveId) deleted.delete(driveId);
+    return false;
   }
-  await db.deleteDoc(d.id); refreshList();
+  if (swipeOpen && swipeOpen.id === d.id) swipeOpen = null;
+  toast(msg, msg.length > 20 ? 4000 : 2600);
+  await refreshList();
+  return true;
 }
 let syncing = null;
 // Liste an Drive angleichen: verschobene/gelöschte Dateien raus, neue rein, Kategorie = Ordner
@@ -280,6 +372,8 @@ async function syncDrive({ quiet = true } = {}) {
   if (syncing || !drive.driveConfigured() || !drive.hasToken()) return;
   syncing = (async () => {
     let remote;
+    const since = Date.now() - 60000; // Drive-Listen hinken kurz nach
+    const gone = id => deleted.get(id) > since;
     try { remote = await drive.listAll(); } catch (e) { if (!quiet) toast('Abgleich fehlgeschlagen: ' + e.message, 4500); return; }
     const byId = new Map(remote.files.map(f => [f.id, f]));
     const hidden = new Set(store.get('hiddenDrive', []));
@@ -290,6 +384,7 @@ async function syncDrive({ quiet = true } = {}) {
       const id = d.drive && d.drive.id;
       if (!id || d.drivePending) continue; // noch nicht hochgeladen: nicht anfassen
       known.add(id);
+      if (gone(d.id)) continue;
       const f = byId.get(id);
       if (!f || hidden.has(id)) { await db.deleteDoc(d.id); removed++; continue; }
       const ch = {};
@@ -299,7 +394,7 @@ async function syncDrive({ quiet = true } = {}) {
       if (Object.keys(ch).length) await db.putDoc({ ...d, ...ch });
     }
     for (const f of remote.files) {
-      if (known.has(f.id) || hidden.has(f.id)) continue;
+      if (known.has(f.id) || hidden.has(f.id) || gone(f.id)) continue;
       await db.putDoc({ id: 'drv_' + f.id, remote: true, kind: 'pdf', name: f.name, category: f.category, created: f.modified, updated: f.modified,
         drive: { id: f.id, folder: f.folder }, drivePending: false, pages: [], text: '' });
       added++;
@@ -1258,8 +1353,13 @@ async function syncPending({ quiet = false } = {}) {
     let ok = 0;
     for (let i = 0; i < pend.length; i++) {
       const d = pend[i];
+      if (deleted.has(d.id)) continue;
       if (!quiet) { busy(`Google Drive: ${i + 1} von ${pend.length}…`, i / pend.length); await nextFrame(); }
-      try { d.drive = await drive.upload(d.pdf, d.name, d.category, d.drive); d.drivePending = false; await db.putDoc(d); ok++; }
+      try {
+        d.drive = await drive.upload(d.pdf, d.name, d.category, d.drive); d.drivePending = false;
+        if (deleted.has(d.id)) { deleted.set(d.drive.id, Date.now()); await drive.trash(d.drive.id); continue; } // währenddessen gelöscht
+        await db.putDoc(d); ok++;
+      }
       catch (e) { busy(false); if (!quiet || e.auth) toast(e.auth ? 'Google-Anmeldung nötig – deine Dokumente bleiben auf dem Gerät und werden danach hochgeladen.' : 'Upload fehlgeschlagen: ' + e.message, 5000); break; }
     }
     busy(false);
