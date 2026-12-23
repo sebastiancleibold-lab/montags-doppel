@@ -10,6 +10,7 @@ Eigener Dokumenten-Scanner als Web-App (PWA), läuft komplett auf dem Handy – 
 - PDFs öffnen (z. B. aus Mail über „In Dateien sichern“), Unterschrift wird ins Original-PDF gestempelt (Text bleibt erhalten).
 - Kategorien per Stichwort, lernt Korrekturen je Absender; Filter in der Übersicht.
 - Optional Upload nach Google Drive (`drive.file`-Zugriff, Ordner `Scanner/<Kategorie>`), Client-ID in den Einstellungen oder `config.js`.
+- Löschen: Dokument in der Übersicht nach links wischen, dann auf den roten Knopf tippen. Von der App hochgeladene Dateien landen dabei auch in Google Drive im Papierkorb; ohne Verbindung wird nichts gelöscht.
 - Teilen über das Teilen-Menü (z. B. „In Dateien sichern“, Mail, Google Drive).
 
 Bibliotheken liegen in `vendor/` (tesseract.js 5, tesseract.js-core, deu.traineddata, pdf-lib, pdf.js 3.11 legacy), damit nichts von fremden Servern geladen wird.

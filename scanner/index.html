@@ -59,6 +59,12 @@ svg.i { width: 22px; height: 22px; fill: none; stroke: currentColor; stroke-widt
 .doc .sub { color: var(--muted); font-size: 13px; margin-top: 2px; }
 .doc .hit { color: var(--muted); font-size: 12px; margin-top: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .doc .hit mark { background: #ffe58a; color: #222; border-radius: 3px; }
+.swipe { position: relative; margin-bottom: 8px; border-radius: var(--radius); overflow: hidden; }
+.swipe .doc { position: relative; margin: 0; touch-action: pan-y; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; }
+.swipe-del { position: absolute; top: 0; right: 0; bottom: 0; width: 110px; padding-left: 14px; border-radius: 0 var(--radius) var(--radius) 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; background: #d92d2d; color: #fff; font-size: 13px; font-weight: 700; visibility: hidden; }
+.swipe.show .swipe-del { visibility: visible; }
+.swipe-del:active { background: #b51f1f; }
+.swipe.busy { opacity: .5; pointer-events: none; }
 #serieBanner { margin: 0 14px 8px; padding: 10px 12px; border-radius: 12px; background: #fff4d6; border: 1px solid #f0c75e; color: #5b4300; display: flex; align-items: center; gap: 10px; font-size: 14px; }
 #serieBanner .sub { font-size: 12px; opacity: .8; }
 #serieBanner button { margin-left: auto; font-weight: 700; color: #7a5800; padding: 8px 12px; border-radius: 9px; background: #ffe9a8; white-space: nowrap; flex: none; }
