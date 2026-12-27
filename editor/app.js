@@ -271,7 +271,7 @@ stage.addEventListener('pointerdown', e => {
     measureText(L); L.tw = L.w; p.layers.push(L); p.active = L.id; setTool('move'); renderAll();
     setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30); return;
   }
-  if (tool === 'pick') { pickColor(m); return; }
+  if (tool === 'pick') { pickColor(m, e.altKey); return; }
   const op = e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new';
   if (tool === 'wand') { wandSelect(p, m, op); return; }
   if (tool === 'select' || tool === 'ellipse') {
@@ -455,7 +455,7 @@ $('#selInvert').onclick = () => { const p = page(); if (p.sel) { invertSelection
 $('#selCopy').onclick = () => { copy(); };
 $('#selCancel').onclick = () => { page().sel = null; updateSelbar(); redraw(); };
 function updateSelbar() {
-  const p = page(), selTool = ['select', 'ellipse', 'wand', 'pick'].includes(state.tool);
+  const p = page(), selTool = ['select', 'ellipse', 'wand', 'pick', 'bucket'].includes(state.tool);
   $('#selbar').classList.toggle('show', !!(p && p.sel && selTool));
   let any = false;
   document.querySelectorAll('#toolopts [data-for]').forEach(el => { const on = el.dataset.for.split(' ').includes(state.tool); el.style.display = on ? '' : 'none'; any = any || on; });
@@ -945,6 +945,8 @@ window.addEventListener('keydown', e => {
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
   if (mod && k === 's') { e.preventDefault(); e.shiftKey ? exportAs(fmtOf(doc())) : save(); return; }
   if (mod && k === 'o') { e.preventDefault(); openDialog(); return; }
+  if (mod && (k === 'backspace' || k === 'delete') && window.fillArea) { e.preventDefault(); fillArea(state.bgc); return; }
+  if (mod && e.altKey && e.code === 'KeyN' && window.newEmptyLayer) { e.preventDefault(); newEmptyLayer(); return; }
   if (mod && k === 'c') { e.preventDefault(); copy(); return; }
   if (mod && k === 'x') { e.preventDefault(); cutToClipboard(); return; }
   if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
@@ -960,6 +962,7 @@ window.addEventListener('keydown', e => {
   if (k === 'v') setTool('move'); else if (k === 'm') setTool(e.shiftKey ? 'ellipse' : 'select'); else if (k === 'w') setTool('wand'); else if (k === 'i') setTool('pick'); else if (k === 't') setTool('text'); else if (k === 'r') setTool('replace'); else if (k === 'h') setTool('hand');
   else if (EXT_KEYS[k]) setTool(EXT_KEYS[k]);
   else if (k === 'escape') { const p = page(); if (p) { p.sel = null; updateSelbar(); redraw(); } }
+  else if ((k === 'delete' || k === 'backspace') && e.altKey && window.fillArea) { e.preventDefault(); fillArea(state.fg); }
   else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (page() && page().sel) cutSelection(false); else delLayer(); }
   else if (k.startsWith('arrow')) {
     const L = activeLayer(); if (!L || L.type === 'bg') return; e.preventDefault(); commit(); const st = e.shiftKey ? 10 : 1;
@@ -1258,17 +1261,19 @@ function fillSelection() {
   applyMaskTo(c, s, s, res); addImageLayer(c, s.w, s.h, 'Füllung', s.x, s.y); toast('Auswahl mit Vordergrundfarbe gefüllt (eigene Ebene)');
 }
 // ---------- Pipette ----------
-function pickColor(m) {
+function pickColor(m, toBg) {
   const p = page(); if (m.x < 0 || m.y < 0 || m.x > p.w || m.y > p.h) return;
   const c = renderRegion(p, { x: m.x - 0.25, y: m.y - 0.25, w: 0.5, h: 0.5 }, 8), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
   let r = 0, g = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
   if (!n) { r = g = b = 255; n = 1; }
-  setFg('#' + [r, g, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join(''));
+  const hex = '#' + [r, g, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join('');
+  if (toBg && window.setBgColor) { setBgColor(hex); toast(`Hintergrundfarbe ${hex} aufgenommen`); return; }
+  setFg(hex);
   const L = activeLayer();
   if (L && L.type === 'text') { commit(); L.color = state.fg; renderProps(true); redraw(); toast(`Farbe ${state.fg} – auf Text übertragen`); }
   else toast(`Farbe ${state.fg} aufgenommen`);
 }
-function setFg(c) { state.fg = c; $('#fgColor').value = c; }
+function setFg(c) { state.fg = c; $('#fgColor').value = c; if (window.syncColors) syncColors(); }
 $('#fgColor').addEventListener('input', e => { state.fg = e.target.value; });
 $('#optTol').addEventListener('input', e => { state.wandTol = +e.target.value; $('#optTolVal').textContent = e.target.value; });
 $('#optContig').addEventListener('change', e => { state.wandContig = e.target.checked; });

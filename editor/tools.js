@@ -608,4 +608,65 @@ async function offerRestore() {
 }
 setTimeout(offerRestore, 600);
 
+// ---------- Vorder- und Hintergrundfarbe ----------
+state.bgc = '#ffffff';
+function syncColors() { $('#fgColor').value = state.fg; $('#bgColor').value = state.bgc; }
+function setBgColor(c) { state.bgc = c; syncColors(); }
+$('#bgColor').addEventListener('input', e => { state.bgc = e.target.value; });
+$('#swapColors').onclick = () => { [state.fg, state.bgc] = [state.bgc, state.fg]; syncColors(); };
+$('#resetColors').onclick = () => { state.fg = '#000000'; state.bgc = '#ffffff'; syncColors(); };
+window.addEventListener('keydown', e => {
+  if (isTyping(e) || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.key === 'x' || e.key === 'X') $('#swapColors').onclick();
+  if (e.key === 'd' || e.key === 'D') { $('#resetColors').onclick(); toast('Farben: Schwarz/Weiß'); }
+});
+
+// ---------- Neue leere Ebene ----------
+function newEmptyLayer() {
+  const p = page(); if (!p) return; commit();
+  const r = paintRes(p), n = p.layers.filter(l => /^Ebene \d+$/.test(l.name)).length + 1;
+  const L = newLayer({ name: `Ebene ${n}`, img: makeCanvas(p.w * r, p.h * r), x: 0, y: 0, w: p.w, h: p.h });
+  const a = activeLayer(), i = a ? p.layers.indexOf(a) + 1 : p.layers.length; p.layers.splice(i, 0, L); p.active = L.id;
+  renderAll(); toast('Leere Ebene eingefügt – jetzt malen, füllen oder Formen zeichnen');
+}
+$('#lyNew').onclick = () => newEmptyLayer();
+
+// ---------- Füllen ----------
+// Logik wie in Photoshop: gefüllt wird die aktive Ebene, mit Auswahl nur innerhalb der Auswahl, ohne Auswahl die ganze Ebene.
+// Ist die aktive Ebene Hintergrund, Text oder Form, entsteht die Füllung als eigene Ebene direkt darüber (Hintergrund und Text bleiben unberührt).
+function fillArea(color, quiet) {
+  const p = page(); if (!p) return; const s = p.sel; let L = activeLayer();
+  commit();
+  if (L && L.type === 'image' && L.visible && !L.locked) {
+    const idx = p.layers.indexOf(L), live = { ...L, img: cloneCanvas(L.img), orig: null, white: false }; p.layers[idx] = live;
+    const g = live.img.getContext('2d');
+    if (s) { const mk = maskForLayer(live, s), c = makeCanvas(mk.width, mk.height), cg = c.getContext('2d'); cg.fillStyle = color; cg.fillRect(0, 0, c.width, c.height); cg.globalCompositeOperation = 'destination-in'; cg.drawImage(mk, 0, 0); g.drawImage(c, 0, 0); }
+    else { g.fillStyle = color; g.fillRect(0, 0, live.img.width, live.img.height); }
+    if (!quiet) toast(s ? `Auswahl in „${L.name}“ gefüllt` : `Ebene „${L.name}“ ganz gefüllt`);
+  } else {
+    const r = s || { x: 0, y: 0, w: p.w, h: p.h }, res = paintRes(p), c = makeCanvas(r.w * res, r.h * res), g = c.getContext('2d');
+    g.fillStyle = color; g.fillRect(0, 0, c.width, c.height); if (s) applyMaskTo(c, s, s, res);
+    const nl = newLayer({ name: 'Füllung', img: c, x: r.x, y: r.y, w: r.w, h: r.h });
+    const i = L ? p.layers.indexOf(L) + 1 : p.layers.length; p.layers.splice(i, 0, nl); p.active = nl.id;
+    if (!quiet) toast(s ? 'Auswahl gefüllt (als eigene Ebene „Füllung“)' : 'Ganze Seite gefüllt (als eigene Ebene „Füllung“)');
+  }
+  renderAll();
+}
+fillSelection = () => fillArea(state.fg);
+$('#selFill').onclick = () => fillArea(state.fg);
+EXT_KEYS.g = 'bucket';
+EXT_TOOLS.bucket = {
+  cursor: () => 'crosshair',
+  down(e, m, p) {
+    if (m.x < 0 || m.y < 0 || m.x > p.w || m.y > p.h) return null;
+    const color = e.altKey ? state.bgc : state.fg;
+    if (p.sel && inSelection(p, m)) { fillArea(color); return null; }
+    if (p.sel) { toast('Klick liegt außerhalb der Auswahl – Esc hebt die Auswahl auf'); return null; }
+    const f = state.feather; state.feather = 0;
+    wandSelect(p, m, 'new'); state.feather = f;
+    if (p.sel) { fillArea(color, true); p.sel = null; updateSelbar(); redraw(); toast('Fläche gefüllt'); }
+    return null;
+  },
+};
+
 window.__bw2 = { serializeProject, loadProject, applyCrop, openAdjust, closeAdjust, encodeJpeg, targetSpace, get cropRect() { return cropRect; }, set cropRect(v) { cropRect = v; } };
