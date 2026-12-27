@@ -5,10 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1f2227">
 <meta name="robots" content="noindex">
+<meta name="bw-version" content="2026-12-27-3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Bildwerk · PDF- und Bild-Editor (Prototyp)</title>
-<link rel="stylesheet" href="fonts/fonts.css">
+<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-27-3">
 <style>
   :root{
     --bg:#1f2227; --bar:#2a2d33; --bar2:#33373e; --line:#3d424a; --text:#e6e8eb; --dim:#9aa1ab;
@@ -117,6 +118,16 @@
   #panel{background:var(--bar);border-left:1px solid var(--line);display:flex;flex-direction:column;min-height:0}
   .ph{font-size:11px;text-transform:uppercase;letter-spacing:.6px;color:var(--dim);padding:9px 10px 6px;display:flex;align-items:center;gap:6px}
   .ph .grow{flex:1}
+  #nav{padding:0 10px 8px}
+  #navCv{display:block;width:100%;height:150px;background:#16181c;border:1px solid var(--line);border-radius:6px;cursor:pointer;touch-action:none}
+  #navZoom{display:flex;align-items:center;gap:5px;margin-top:6px}
+  #navZoom button{padding:1px 7px}
+  #navZoom input[type=range]{flex:1;min-width:0;accent-color:var(--acc)}
+  #navPct{width:46px;background:#1c1f24;border:1px solid var(--line);border-radius:5px;padding:2px 4px;text-align:right}
+  #navZoom .fi{color:var(--dim);font-size:12px}
+  .ph .plus{width:28px;height:26px;padding:0;display:grid;place-items:center;background:var(--acc);border-color:var(--acc);color:#fff;border-radius:6px}
+  .ph .plus svg{width:18px;height:18px;stroke:currentColor;stroke-width:2.6;fill:none;stroke-linecap:round}
+  .ph .plus:hover{filter:brightness(1.12)}
   #opRow{display:flex;align-items:center;gap:8px;padding:0 10px 8px}
   #opRow input[type=range]{flex:1;accent-color:var(--acc)}
   #opVal{width:46px;white-space:nowrap;text-align:right;color:var(--dim)}
@@ -301,7 +312,17 @@
       </div>
     </section>
     <aside id="panel">
-      <div class="ph">Ebenen<span class="grow"></span><button class="only-m" id="panelClose">Schließen</button></div>
+      <div class="ph">Navigator<span class="grow"></span></div>
+      <div id="nav">
+        <canvas id="navCv" title="Navigator – klicken oder ziehen, um den sichtbaren Bereich zu verschieben"></canvas>
+        <div id="navZoom">
+          <button id="navOut" title="Verkleinern (Cmd −)">−</button>
+          <input id="navRange" type="range" min="0" max="1000" value="500" title="Zoom">
+          <button id="navIn" title="Vergrößern (Cmd +)">+</button>
+          <input id="navPct" inputmode="decimal" title="Zoom in Prozent – Wert eintippen, Enter"><span class="fi">%</span>
+        </div>
+      </div>
+      <div class="ph">Ebenen<span class="grow"></span><button id="lyPlus" class="plus" title="Neue leere Ebene (Alt+Cmd+N) – zum Malen, Füllen oder für Formen"><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg></button><button class="only-m" id="panelClose">Schließen</button></div>
       <div id="opRow"><span>Deckkraft</span><input id="opacity" type="range" min="0" max="100" value="100"><span id="opVal">100 %</span></div>
       <div id="layers"></div>
       <div id="lyBtns">
@@ -327,7 +348,7 @@
 <canvas id="ghost"></canvas>
 <div id="toast"></div>
 <div id="tip"></div>
-<script src="app.js"></script>
-<script src="tools.js"></script>
+<script src="app.js?v=2026-12-27-3"></script>
+<script src="tools.js?v=2026-12-27-3"></script>
 </body>
 </html>
