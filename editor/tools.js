@@ -747,4 +747,45 @@ async function checkUpdate(atStart) {
 setTimeout(() => checkUpdate(true), 300);
 document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(false); });
 
+// ---------- Lupe an der Pipette: zeigt die Pixel rund um die Spitze, der Messpixel ist markiert ----------
+const LOUPE_N = 13, LOUPE_Z = 12;
+function samplePixels(p, m) {
+  const res = pageRes(p), cx = Math.floor(m.x * res), cy = Math.floor(m.y * res), h = (LOUPE_N - 1) / 2;
+  const c = renderRegion(p, { x: (cx - h) / res, y: (cy - h) / res, w: LOUPE_N / res, h: LOUPE_N / res }, res);
+  const g = c.getContext('2d', { willReadFrequently: true }), d = g.getImageData(0, 0, LOUPE_N, LOUPE_N).data;
+  // weiß unter transparente Stellen legen (wie auf der Seite)
+  for (let i = 0; i < d.length; i += 4) { const a = d[i + 3] / 255; for (let k = 0; k < 3; k++) d[i + k] = Math.round(d[i + k] * a + 255 * (1 - a)); d[i + 3] = 255; }
+  return d;
+}
+const toHex = (r, g, b) => '#' + [r, g, b].map(v => v.toString(16).padStart(2, '0')).join('');
+{ const orig = renderStage; renderStage = function () { orig(); drawLoupe(); }; }
+function drawLoupe() {
+  const p = page(), d = doc(); if (!p || state.tool !== 'pick' || !hover || hover.x < 0 || hover.y < 0 || hover.x > p.w || hover.y > p.h) return;
+  const px = samplePixels(p, hover), S = LOUPE_N * LOUPE_Z, sx = d.panX + hover.x * d.zoom, sy = d.panY + hover.y * d.zoom;
+  let x = sx + 22, y = sy - S - 46; if (x + S + 4 > VW) x = sx - S - 22; if (y < 4) y = sy + 22;
+  const g = sctx; g.save(); g.setTransform(dpr, 0, 0, dpr, 0, 0);
+  g.shadowColor = 'rgba(0,0,0,.5)'; g.shadowBlur = 12; g.fillStyle = '#2a2d33'; g.beginPath(); g.roundRect(x - 4, y - 4, S + 8, S + 34, 8); g.fill(); g.shadowBlur = 0;
+  for (let j = 0; j < LOUPE_N; j++) for (let i = 0; i < LOUPE_N; i++) { const o = (j * LOUPE_N + i) * 4; g.fillStyle = `rgb(${px[o]},${px[o + 1]},${px[o + 2]})`; g.fillRect(x + i * LOUPE_Z, y + j * LOUPE_Z, LOUPE_Z, LOUPE_Z); }
+  g.strokeStyle = 'rgba(128,128,128,.25)'; g.lineWidth = 1; g.beginPath();
+  for (let i = 1; i < LOUPE_N; i++) { g.moveTo(x + i * LOUPE_Z + .5, y); g.lineTo(x + i * LOUPE_Z + .5, y + S); g.moveTo(x, y + i * LOUPE_Z + .5); g.lineTo(x + S, y + i * LOUPE_Z + .5); }
+  g.stroke();
+  const c0 = (LOUPE_N - 1) / 2, o = (c0 * LOUPE_N + c0) * 4, hex = toHex(px[o], px[o + 1], px[o + 2]);
+  g.lineWidth = 2; g.strokeStyle = '#000'; g.strokeRect(x + c0 * LOUPE_Z - 1, y + c0 * LOUPE_Z - 1, LOUPE_Z + 2, LOUPE_Z + 2);
+  g.strokeStyle = '#fff'; g.lineWidth = 1; g.strokeRect(x + c0 * LOUPE_Z + .5, y + c0 * LOUPE_Z + .5, LOUPE_Z - 1, LOUPE_Z - 1);
+  g.fillStyle = hex; g.fillRect(x, y + S + 6, 20, 20); g.strokeStyle = '#777'; g.strokeRect(x + .5, y + S + 6.5, 19, 19);
+  g.fillStyle = '#e6e8eb'; g.font = '11px ui-monospace,Menlo,monospace'; g.textBaseline = 'middle';
+  g.fillText(`${hex.toUpperCase()}  ${px[o]},${px[o + 1]},${px[o + 2]}`, x + 26, y + S + 16);
+  g.restore();
+}
+stage.addEventListener('pointermove', () => { if (state.tool === 'pick') redraw(); });
+// Pipette nimmt genau den markierten Pixel
+pickColor = function (m, toBg) {
+  const p = page(); if (!p || m.x < 0 || m.y < 0 || m.x > p.w || m.y > p.h) return;
+  const px = samplePixels(p, m), c0 = (LOUPE_N - 1) / 2, o = (c0 * LOUPE_N + c0) * 4, hex = toHex(px[o], px[o + 1], px[o + 2]);
+  if (toBg) { setBgColor(hex); toast(`Hintergrundfarbe ${hex} aufgenommen`); return; }
+  setFg(hex); const L = activeLayer();
+  if (L && L.type === 'text') { commit(); L.color = hex; renderProps(true); redraw(); toast(`Farbe ${hex} – auf Text übertragen`); }
+  else toast(`Farbe ${hex} aufgenommen`);
+};
+
 window.__bw2 = { serializeProject, loadProject, applyCrop, openAdjust, closeAdjust, encodeJpeg, targetSpace, get cropRect() { return cropRect; }, set cropRect(v) { cropRect = v; } };
