@@ -99,7 +99,15 @@
   #toolopts input[type=range]{width:110px;accent-color:var(--acc);vertical-align:middle}
   #toolopts input[inputmode]{width:42px;background:#1c1f24;border:1px solid var(--line);border-radius:5px;padding:2px 4px}
   #toolopts .fi{color:var(--dim)}
-  #fgColor{width:34px;height:26px;padding:0;border:1px solid var(--line);border-radius:6px;background:none;margin-top:4px}
+  #colors{position:relative;width:34px;height:40px;margin-top:4px;flex:none}
+  #colors input{position:absolute;width:22px;height:22px;padding:0;border:1px solid #888;border-radius:3px;background:none;cursor:pointer}
+  #colors input::-webkit-color-swatch-wrapper{padding:0}#colors input::-webkit-color-swatch{border:none;border-radius:2px}
+  #fgColor{left:0;top:0;z-index:2;box-shadow:0 0 0 1px #111}
+  #bgColor{left:11px;top:13px}
+  #tools #colors button{position:absolute;width:13px;height:13px;padding:0;border:none;background:none;display:grid;place-items:center;color:var(--dim)}
+  #colors button:hover{color:#fff}
+  #tools #colors svg{width:11px;height:11px;stroke:currentColor;fill:none;stroke-width:2}
+  #tools #swapColors{right:-2px;top:-2px}#tools #resetColors{left:-1px;bottom:-1px}
   #hint{position:absolute;left:12px;top:12px;max-width:340px;background:rgba(42,45,51,.96);border:1px solid var(--line);border-radius:10px;padding:10px 12px;z-index:4;
     box-shadow:0 6px 20px rgba(0,0,0,.35)}
   #hint b{color:#fff}
@@ -208,11 +216,17 @@
       <button data-tool="brush" title="Pinsel (B) – mit Vordergrundfarbe malen"><svg viewBox="0 0 24 24"><path d="M20 4l-9 9M9 14c-2 0-4 1.5-4 4 0 1-1 2-2 2 4 1 8-1 8-4M13.5 10.5l-3 3"/></svg></button>
       <button data-tool="eraser" title="Radierer (E) – Pixel wegradieren"><svg viewBox="0 0 24 24"><path d="M4 16l9-9 6 6-7 7H8zM9.5 10.5l6 6M8 20h12"/></svg></button>
       <button data-tool="shape" title="Formen (U) – Rechteck, Ellipse, Linie, Pfeil"><svg viewBox="0 0 24 24"><rect x="3.5" y="10" width="10" height="10"/><circle cx="16" cy="8" r="4.5"/></svg></button>
+      <button data-tool="bucket" title="Füllen (G) – Fläche oder Auswahl mit der Vordergrundfarbe füllen"><svg viewBox="0 0 24 24"><path d="M11 3l8 8-7 7-8-8zM4 10h14M20 15s2 2.4 2 3.6a2 2 0 01-4 0c0-1.2 2-3.6 2-3.6z"/></svg></button>
       <button data-tool="text" title="Neuer Text (T)"><svg viewBox="0 0 24 24"><path d="M5 6V4h14v2M12 4v16M9 20h6"/></svg></button>
       <button data-tool="replace" title="Text ersetzen (R) – bei digitalen PDFs"><svg viewBox="0 0 24 24"><path d="M3 7V5h9v2M7.5 5v12M5.5 17h4"/><path d="M14 12h7M17.5 12v8M15.5 20h4" stroke-dasharray="0"/><path d="M13 5l2 2 4-4" /></svg></button>
       <button data-tool="crop" title="Seite zuschneiden (C)"><svg viewBox="0 0 24 24"><path d="M6 2v16h16M2 6h16v16"/></svg></button>
       <button data-tool="hand" title="Hand (H, Leertaste)"><svg viewBox="0 0 24 24"><path d="M8 12V6a1.5 1.5 0 013 0v5M11 11V4.5a1.5 1.5 0 013 0V11M14 11V6a1.5 1.5 0 013 0v7c0 4-2.5 7-6 7-2.5 0-4-1.2-5.5-3.5L3.8 13.6a1.4 1.4 0 012.3-1.6L8 14"/></svg></button>
-      <input id="fgColor" type="color" value="#1a1a1a" title="Vordergrundfarbe (Pipette, Text, Füllen)">
+      <div id="colors">
+        <input id="bgColor" type="color" value="#ffffff" title="Hintergrundfarbe (Cmd+Entf) – Klick zum Ändern, Pipette mit Alt nimmt sie auf">
+        <input id="fgColor" type="color" value="#1a1a1a" title="Vordergrundfarbe (Alt+Entf) – für Pinsel, Text, Formen, Füllen">
+        <button id="swapColors" title="Farben tauschen (X)"><svg viewBox="0 0 24 24"><path d="M6 4h9a4 4 0 014 4v8M16 13l3 3 3-3M4 7l2-3 2 3"/></svg></button>
+        <button id="resetColors" title="Schwarz/Weiß (D)"><svg viewBox="0 0 24 24"><rect x="2" y="2" width="11" height="11" fill="currentColor"/><rect x="9" y="9" width="12" height="12"/></svg></button>
+      </div>
       <button id="btnFit" title="Einpassen (Cmd+0)"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>
     </aside>
     <section id="work">
@@ -236,7 +250,7 @@
           <button id="hintOk">Verstanden</button>
         </div>
         <div id="toolopts">
-          <span data-for="wand"><label>Toleranz <input id="optTol" type="range" min="0" max="128" value="32"> <span id="optTolVal">32</span></label>
+          <span data-for="wand bucket"><label>Toleranz <input id="optTol" type="range" min="0" max="128" value="32"> <span id="optTolVal">32</span></label>
           <label><input id="optContig" type="checkbox" checked> Benachbart</label></span>
           <label data-for="select ellipse wand">Weiche Kante <input id="optFeather" inputmode="decimal" value="0" size="3"> mm</label>
           <span class="fi" data-for="select ellipse wand">Shift = hinzufügen · Alt = abziehen</span>
@@ -244,6 +258,7 @@
           <label>Härte <input id="optHard" type="range" min="0" max="100" value="80"> <span id="optHardVal">80</span> %</label>
           <label>Deckkraft <input id="optFlow" type="range" min="5" max="100" value="100"> <span id="optFlowVal">100</span> %</label></span>
           <span class="fi" data-for="brush eraser">Shift = gerade Linie</span>
+          <span class="fi" data-for="bucket">Klick füllt die Fläche bzw. die Auswahl · Alt+Klick = Hintergrundfarbe</span>
           <span data-for="shape" class="seg"><button data-shape="rect" class="on">Rechteck</button><button data-shape="ellipse">Ellipse</button><button data-shape="line">Linie</button><button data-shape="arrow">Pfeil</button></span>
           <span data-for="shape"><label>Linie <input id="optStroke" inputmode="decimal" value="0,5" size="3"> mm</label>
           <label><input id="optFill" type="checkbox"> Füllen</label></span>
@@ -279,7 +294,7 @@
           <button id="selCut" title="Ebene durch Ausschneiden (Shift+Cmd+J)">Ausschneiden</button>
           <button id="selCopy" title="Kopieren (Cmd+C)">Kopieren</button>
           <button id="selErase" title="Pixel entfernen (Entf)">Entfernen</button>
-          <button id="selFill" title="Mit Vordergrundfarbe füllen">Füllen</button>
+          <button id="selFill" title="Mit Vordergrundfarbe füllen (Alt+Entf, Hintergrundfarbe: Cmd+Entf)">Füllen</button>
           <button id="selInvert" title="Auswahl umkehren (Shift+Cmd+I)">Umkehren</button>
           <button id="selCancel">✕</button>
         </div>
@@ -290,6 +305,7 @@
       <div id="opRow"><span>Deckkraft</span><input id="opacity" type="range" min="0" max="100" value="100"><span id="opVal">100 %</span></div>
       <div id="layers"></div>
       <div id="lyBtns">
+        <button id="lyNew" title="Neue leere Ebene (Alt+Cmd+N)">＋ Ebene</button>
         <button id="lyUp" title="Nach vorne">▲</button>
         <button id="lyDown" title="Nach hinten">▼</button>
         <button id="lyDup" title="Duplizieren (Cmd+J)">Duplizieren</button>
