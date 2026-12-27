@@ -1,5 +1,5 @@
 // Bildwerk – Prototyp eines PDF- und Bild-Editors mit Tabs, Ebenen, Deckkraft, Lineal, Raster und magnetischem Einrasten.
-// Alle Maße intern in Millimetern. Kein Speichern im Prototyp.
+// Alle Maße intern in Millimetern. Speichern als PDF, PSD, JPEG, PNG; weitere Werkzeuge in tools.js.
 'use strict';
 
 const $ = s => document.querySelector(s);
@@ -13,8 +13,13 @@ const state = {
   docs: [], cur: -1, tool: 'move',
   rulers: true, grid: true, snap: true, gridMm: 10,
   clip: null,                     // interne Zwischenablage {img,w,h,name,opacity}
+  fg: '#1a1a1a',                  // Vordergrundfarbe (Pipette, Text, Füllen)
+  wandTol: 32, wandContig: true, feather: 0,
 };
 let uid = 1;
+const EXT_TOOLS = {};            // weitere Werkzeuge aus tools.js (Pinsel, Radierer, Formen, Zuschneiden)
+const overlayHooks = [];
+const EXT_KEYS = {};         // zusätzliche Zeichnungen über der Seite (in mm)
 const doc = () => state.docs[state.cur];
 const page = () => { const d = doc(); return d && d.pages[d.pageIdx]; };
 const activeLayer = () => { const p = page(); return p && p.layers.find(l => l.id === p.active); };
@@ -37,9 +42,10 @@ function newDoc(name, kind, pages) {
 function addDoc(d) { state.docs.push(d); state.cur = state.docs.length - 1; fitView(); renderAll(); }
 
 // ---------- Verlauf ----------
-function snap() { const p = page(); return { pageIdx: doc().pageIdx, layers: p.layers.map(l => ({ ...l })), active: p.active, guides: { v: [...doc().guides.v], h: [...doc().guides.h] } }; }
-function commit() { const d = doc(); if (!d) return; d.hist.push(snap()); if (d.hist.length > 80) d.hist.shift(); d.fut = []; }
-function restore(s) { const d = doc(); d.pageIdx = s.pageIdx; const p = page(); p.layers = s.layers.map(l => ({ ...l })); p.active = s.active; d.guides = { v: [...s.guides.v], h: [...s.guides.h] }; }
+function snap() { const p = page(); return { pageIdx: doc().pageIdx, layers: p.layers.map(l => ({ ...l })), active: p.active, w: p.w, h: p.h, textItems: p.textItems, guides: { v: [...doc().guides.v], h: [...doc().guides.h] } }; }
+function commit() { const d = doc(); if (!d) return; d.hist.push(snap()); if (d.hist.length > 80) d.hist.shift(); d.fut = []; markDirty(); }
+function markDirty() { const d = doc(); if (d) d.dirty = true; if (window.scheduleAutosave) scheduleAutosave(); }
+function restore(s) { const d = doc(); d.pageIdx = s.pageIdx; const p = page(); p.layers = s.layers.map(l => ({ ...l })); p.active = s.active; if (s.w) { p.w = s.w; p.h = s.h; } if (s.textItems !== undefined) p.textItems = s.textItems; markDirty(); d.guides = { v: [...s.guides.v], h: [...s.guides.h] }; }
 function undo() { const d = doc(); if (!d || !d.hist.length) return; d.fut.push(snap()); restore(d.hist.pop()); renderAll(); }
 function redo() { const d = doc(); if (!d || !d.fut.length) return; d.hist.push(snap()); restore(d.fut.pop()); renderAll(); }
 
@@ -68,6 +74,12 @@ function drawLayer(ctx, L) {
   if (!L.visible) return;
   ctx.save();
   ctx.globalAlpha = L.opacity;
+  if (L.blend && L.blend !== 'normal') ctx.globalCompositeOperation = L.blend;
+  if (L.shadow && L.shadow.on) { // Schlagschatten: Versatz/Weichheit in mm, unabhängig von der Drehung
+    const t = ctx.getTransform(), sc = Math.hypot(t.a, t.b), S = L.shadow;
+    const c = S.color.match(/\w\w/g).map(h => parseInt(h, 16));
+    ctx.shadowColor = `rgba(${c[0]},${c[1]},${c[2]},${S.opacity})`; ctx.shadowBlur = S.blur * sc; ctx.shadowOffsetX = S.dx * sc; ctx.shadowOffsetY = S.dy * sc;
+  }
   ctx.translate(L.x + L.w / 2, L.y + L.h / 2);
   ctx.rotate(L.rot * Math.PI / 180);
   if (L.type === 'text') {
@@ -75,6 +87,8 @@ function drawLayer(ctx, L) {
     const sx = L.w / Math.max(0.01, L.tw || L.w);
     ctx.scale(sx, 1);
     ctx.fillText(L.text, -L.w / 2 / sx, -L.h / 2 + L.size * 0.95);
+  } else if (L.type === 'shape') {
+    drawShape(ctx, L);
   } else if (L.img) {
     ctx.imageSmoothingQuality = 'high';
     ctx.drawImage(L.img, -L.w / 2, -L.h / 2, L.w, L.h);
@@ -95,7 +109,9 @@ function renderStage() {
   sctx.save();
   sctx.setTransform(dpr * z, 0, 0, dpr * z, dpr * d.panX, dpr * d.panY);
   sctx.save(); sctx.beginPath(); sctx.rect(0, 0, p.w, p.h); sctx.clip();
+  const pf = window.proofFilter && proofFilter(d); if (pf) sctx.filter = pf;
   for (const L of p.layers) drawLayer(sctx, L);
+  sctx.filter = 'none';
   sctx.restore();
   const px = 1 / z;
   // Erkannte Textstellen (Werkzeug „Text ersetzen“)
@@ -125,11 +141,14 @@ function renderStage() {
     sctx.stroke(); sctx.setLineDash([]);
   }
   // Auswahlrahmen (Ameisen)
-  const m = marquee || p.sel;
+  if (p.sel && p.sel.overlay) { sctx.imageSmoothingEnabled = false; sctx.drawImage(p.sel.overlay, 0, 0, p.w, p.h); sctx.imageSmoothingEnabled = true; }
+  const m = marquee;
   if (m && m.w && m.h) {
-    sctx.lineWidth = 1.5 * px; sctx.strokeStyle = '#000'; sctx.strokeRect(m.x, m.y, m.w, m.h);
-    sctx.setLineDash([5 * px, 4 * px]); sctx.strokeStyle = '#fff'; sctx.strokeRect(m.x, m.y, m.w, m.h); sctx.setLineDash([]);
+    const path = () => { sctx.beginPath(); if (m.shape === 'ellipse') sctx.ellipse(m.x + m.w / 2, m.y + m.h / 2, m.w / 2, m.h / 2, 0, 0, 7); else sctx.rect(m.x, m.y, m.w, m.h); };
+    sctx.lineWidth = 1.5 * px; sctx.strokeStyle = '#000'; path(); sctx.stroke();
+    sctx.setLineDash([5 * px, 4 * px]); sctx.strokeStyle = '#fff'; path(); sctx.stroke(); sctx.setLineDash([]);
   }
+  for (const f of overlayHooks) f(sctx, px, p, d);
   sctx.restore();
   // Griffe der aktiven Ebene (in Bildschirm-Pixeln)
   const L = activeLayer();
@@ -241,20 +260,24 @@ stage.addEventListener('pointerdown', e => {
   const { sx, sy } = stagePt(e); const m = screenToMm(sx, sy); const p = page();
   const tool = (spaceDown || e.button === 1) ? 'hand' : state.tool;
   if (tool === 'hand') { drag = { kind: 'pan', sx, sy, px: d.panX, py: d.panY }; return; }
+  if (EXT_TOOLS[tool]) { const r = EXT_TOOLS[tool].down(e, m, p, { sx, sy }); drag = r ? { kind: 'ext', ...r } : null; return; }
   if (tool === 'replace') {
     const t = textAt(m.x, m.y);
     if (!t) { toast(p.textItems ? 'Hier ist kein Text – gelb markierte Stellen anklicken' : (p.pdfPage ? 'Text wird noch gelesen …' : 'Text ersetzen geht bei digitalen PDFs')); return; }
     replaceText(p, t); return;
   }
   if (tool === 'text') {
-    commit(); const L = newLayer({ type: 'text', name: 'Text', text: 'Text', size: 6, color: '#1a1a1a', x: m.x, y: m.y - 4 });
+    commit(); const L = newLayer({ type: 'text', name: 'Text', text: 'Text', size: 6, color: state.fg, font: "'BW Arimo'", x: m.x, y: m.y - 4 });
     measureText(L); L.tw = L.w; p.layers.push(L); p.active = L.id; setTool('move'); renderAll();
     setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30); return;
   }
-  if (tool === 'select') {
-    const s = p.sel;
-    if (s && m.x >= s.x && m.x <= s.x + s.w && m.y >= s.y && m.y <= s.y + s.h) { startGhostFromSelection(e); return; }
-    p.sel = null; marquee = { x: m.x, y: m.y, w: 0, h: 0, ox: m.x, oy: m.y }; drag = { kind: 'marquee' }; updateSelbar(); redraw(); return;
+  if (tool === 'pick') { pickColor(m); return; }
+  const op = e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new';
+  if (tool === 'wand') { wandSelect(p, m, op); return; }
+  if (tool === 'select' || tool === 'ellipse') {
+    if (op === 'new' && inSelection(p, m)) { startGhostFromSelection(e); return; }
+    if (op === 'new') { p.sel = null; updateSelbar(); }
+    marquee = { x: m.x, y: m.y, w: 0, h: 0, ox: m.x, oy: m.y, shape: tool === 'ellipse' ? 'ellipse' : 'rect', op }; drag = { kind: 'marquee' }; redraw(); return;
   }
   // Verschieben-Werkzeug
   const L = activeLayer(); const tol = e.pointerType === 'touch' ? 16 : 9;
@@ -295,6 +318,7 @@ stage.addEventListener('pointermove', e => {
   if (!drag) { if (state.tool === 'replace') { const t = textAt(m.x, m.y); if (t !== hoverText) { hoverText = t; redraw(); } } updateCursor(pt, m); renderRulers(); return; }
   const p = page();
   if (drag.kind === 'pan') { d.panX = drag.px + pt.sx - drag.sx; d.panY = drag.py + pt.sy - drag.sy; redraw(); return; }
+  if (drag.kind === 'ext') { if (drag.move) drag.move(e, m, pt); return; }
   if (drag.kind === 'marquee') {
     let x1 = m.x, y1 = m.y;
     if (snapEnabled(e)) { const tg = snapTargets(null), tol = SNAP_PX / d.zoom; const bx = bestSnap([x1], tg.vx, state.grid && state.gridMm, tol), by = bestSnap([y1], tg.hy, state.grid && state.gridMm, tol); if (bx) x1 += bx.d; if (by) y1 += by.d; }
@@ -352,11 +376,12 @@ function endPointer(e) {
   const d = doc(); if (!d || !drag) return;
   const p = page();
   if (drag.kind === 'marquee') {
-    if (marquee.w > 1 && marquee.h > 1) { const x0 = clamp(marquee.x, 0, p.w), y0 = clamp(marquee.y, 0, p.h); p.sel = { x: x0, y: y0, w: clamp(marquee.x + marquee.w, 0, p.w) - x0, h: clamp(marquee.y + marquee.h, 0, p.h) - y0 }; }
+    if (marquee.w > 1 && marquee.h > 1) shapeSelect(p, marquee);
     marquee = null; updateSelbar();
   }
   if (drag.kind === 'guide' && drag.out) { if (drag.axis === 'v') d.guides.v.splice(drag.i, 1); else d.guides.h.splice(drag.i, 1); }
   if (drag.kind === 'move' && !drag.moved) d.hist.pop();
+  if (drag.kind === 'ext' && drag.up) drag.up(e);
   drag = null; snapLines = []; renderAll();
 }
 stage.addEventListener('pointerup', endPointer);
@@ -373,9 +398,11 @@ stage.addEventListener('wheel', e => {
 function updateCursor(pt, m) {
   const d = doc(); let c = 'default';
   if (state.tool === 'hand' || spaceDown) c = 'grab';
+  else if (EXT_TOOLS[state.tool]) c = (EXT_TOOLS[state.tool].cursor && EXT_TOOLS[state.tool].cursor(pt, m)) || 'crosshair';
   else if (state.tool === 'text') c = 'text';
   else if (state.tool === 'replace') c = hoverText ? 'pointer' : 'default';
-  else if (state.tool === 'select') { const s = page().sel; c = s && m.x >= s.x && m.x <= s.x + s.w && m.y >= s.y && m.y <= s.y + s.h ? 'grab' : 'crosshair'; }
+  else if (state.tool === 'select' || state.tool === 'ellipse') c = inSelection(page(), m) ? 'grab' : 'crosshair';
+  else if (state.tool === 'wand' || state.tool === 'pick') c = 'crosshair';
   else {
     const L = activeLayer();
     if (L && L.type !== 'bg') {
@@ -409,7 +436,7 @@ function renderRegion(p, r, res) {
   return c;
 }
 function pageRes(p) { return p.res || 8; }
-function selectionBitmap() { const p = page(); return renderRegion(p, p.sel, pageRes(p)); }
+function selectionBitmap() { const p = page(), s = p.sel, res = pageRes(p); const c = renderRegion(p, s, res); applyMaskTo(c, s, s, res); return c; }
 function layerBitmap(L) {
   if (L.type === 'image' || L.type === 'bg') return L.img;
   const res = 12, c = makeCanvas(L.w * res, L.h * res), g = c.getContext('2d'); g.scale(res, res);
@@ -420,10 +447,20 @@ function addImageLayer(img, w, h, name, x, y, opacity = 1) {
   const L = newLayer({ name, img, w, h, x: x ?? (p.w - w) / 2, y: y ?? (p.h - h) / 2, opacity });
   p.layers.push(L); p.active = L.id; setTool('move'); renderAll(); return L;
 }
-$('#selLayer').onclick = () => { const p = page(); if (!p.sel) return; const s = p.sel; addImageLayer(selectionBitmap(), s.w, s.h, 'Ausschnitt', s.x, s.y); p.sel = null; updateSelbar(); toast('Auswahl als neue Ebene'); };
+$('#selLayer').onclick = () => { const p = page(); if (!p.sel) return; const s = p.sel; addImageLayer(selectionBitmap(), s.w, s.h, 'Ausschnitt', s.x, s.y); p.sel = null; updateSelbar(); toast('Auswahl als neue Ebene (kopiert)'); };
+$('#selCut').onclick = () => cutSelection(true);
+$('#selErase').onclick = () => cutSelection(false);
+$('#selFill').onclick = () => fillSelection();
+$('#selInvert').onclick = () => { const p = page(); if (p.sel) { invertSelection(p); redraw(); } };
 $('#selCopy').onclick = () => { copy(); };
 $('#selCancel').onclick = () => { page().sel = null; updateSelbar(); redraw(); };
-function updateSelbar() { const p = page(); $('#selbar').classList.toggle('show', !!(p && p.sel && state.tool === 'select')); }
+function updateSelbar() {
+  const p = page(), selTool = ['select', 'ellipse', 'wand', 'pick'].includes(state.tool);
+  $('#selbar').classList.toggle('show', !!(p && p.sel && selTool));
+  let any = false;
+  document.querySelectorAll('#toolopts [data-for]').forEach(el => { const on = el.dataset.for.split(' ').includes(state.tool); el.style.display = on ? '' : 'none'; any = any || on; });
+  $('#toolopts').classList.toggle('show', any);
+}
 
 function copy() {
   const p = page(); if (!p) return;
@@ -485,9 +522,10 @@ function renderPanel() {
   for (let i = p.layers.length - 1; i >= 0; i--) {
     const L = p.layers[i], row = document.createElement('div'); row.className = 'ly' + (L.id === p.active ? ' act' : '');
     const th = makeCanvas(80, 60); th.className = 'th'; const g = th.getContext('2d');
-    const src = L.type === 'text' ? null : L.img;
+    const src = L.type === 'text' || L.type === 'shape' ? null : L.img;
     if (src) { const f = Math.min(80 / src.width, 60 / src.height); g.drawImage(src, (80 - src.width * f) / 2, (60 - src.height * f) / 2, src.width * f, src.height * f); }
     else if (L.type === 'text') { g.fillStyle = '#fff'; g.font = 'bold 34px Helvetica'; g.textAlign = 'center'; g.fillText('T', 40, 44); }
+    else if (L.type === 'shape') { const f = Math.min(70 / L.w, 50 / L.h); g.translate(40, 30); g.scale(f, f); drawShape(g, { ...L, sw: Math.max(L.sw, 1.5 / f) }); }
     row.innerHTML = `<button class="eye ${L.visible ? '' : 'off'}" title="Ein-/Ausblenden">👁</button>`;
     row.appendChild(th);
     row.insertAdjacentHTML('beforeend', `<span class="ln"></span><span class="op">${L.type === 'bg' ? '' : Math.round(L.opacity * 100) + ' %'}</span><button class="lock" title="Sperren">${L.locked ? '🔒' : '🔓'}</button>`);
@@ -530,6 +568,11 @@ function renderProps(force) {
       <label>Schrift</label><select class="wide" id="pFont">${fontOptions(L)}</select>
       <label>Größe</label><input id="pSize" inputmode="decimal"><label>Farbe</label><input id="pCol" type="color" style="padding:0;height:28px">
       <div class="full"><button id="pBold" class="${L.bold ? 'on' : ''}"><b>F</b></button><button id="pItal" class="${L.italic ? 'on' : ''}"><i>K</i></button>${L.fontInfo ? `<span class="fi">${L.fontInfo}</span>` : ''}</div>` : ''}
+    <div class="full"><label><input type="checkbox" id="pSh" ${L.shadow && L.shadow.on ? 'checked' : ''}> Schlagschatten</label></div>
+    ${L.shadow && L.shadow.on ? `<label>Vers. X</label><input id="pShX" inputmode="decimal"><label>Y</label><input id="pShY" inputmode="decimal">
+      <label>Weich</label><input id="pShB" inputmode="decimal"><label>Deckk.</label><input id="pShO" inputmode="decimal">
+      <label>Farbe</label><input id="pShC" type="color" style="padding:0;height:28px"><span class="fi" style="grid-column:3/-1">mm bzw. %</span>` : ''}
+    ${window.extraPropsHtml ? extraPropsHtml(L) : ''}
     <div class="full">
       ${L.type === 'image' ? `<button id="pWhite" class="${L.white ? 'on' : ''}">Weiß entfernen</button>` : ''}
       <button id="pFlip">Spiegeln</button><button id="pR0">Drehung 0°</button>
@@ -556,9 +599,18 @@ function renderProps(force) {
     $('#pBold').onclick = () => { commit(); L.bold = !L.bold; refit(); renderProps(true); };
     $('#pItal').onclick = () => { commit(); L.italic = !L.italic; refit(); renderProps(true); };
   }
+  $('#pSh').onchange = e => { commit(); L.shadow = { ...(L.shadow || { dx: 1.5, dy: 1.5, blur: 2, opacity: 0.45, color: '#000000' }), on: e.target.checked }; renderProps(true); redraw(); };
+  if (L.shadow && L.shadow.on) {
+    const S = L.shadow; $('#pShX').value = fmt(S.dx); $('#pShY').value = fmt(S.dy); $('#pShB').value = fmt(S.blur); $('#pShO').value = Math.round(S.opacity * 100); $('#pShC').value = S.color;
+    const setS = (k, f) => { const i = $('#' + k); i.addEventListener('focus', () => commit()); i.addEventListener('input', () => { const v = f(i.value); if (v !== null) { L.shadow = { ...L.shadow, ...v }; redraw(); } }); };
+    setS('pShX', v => isNaN(num(v)) ? null : { dx: num(v) }); setS('pShY', v => isNaN(num(v)) ? null : { dy: num(v) });
+    setS('pShB', v => isNaN(num(v)) ? null : { blur: Math.max(0, num(v)) }); setS('pShO', v => isNaN(num(v)) ? null : { opacity: clamp(num(v) / 100, 0, 1) });
+    setS('pShC', v => ({ color: v }));
+  }
   if ($('#pWhite')) $('#pWhite').onclick = () => { commit(); toggleWhite(L); renderAll(); };
-  $('#pFlip').onclick = () => { commit(); const src = L.type === 'text' ? layerBitmap(L) : L.img; const c = makeCanvas(src.width, src.height), g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); if (L.type === 'text') { L.type = 'image'; } L.img = c; L.orig = null; L.white = false; renderAll(); };
+  $('#pFlip').onclick = () => { commit(); const src = L.type === 'text' || L.type === 'shape' ? layerBitmap(L) : L.img; const c = makeCanvas(src.width, src.height), g = c.getContext('2d'); g.translate(c.width, 0); g.scale(-1, 1); g.drawImage(src, 0, 0); if (L.type === 'text' || L.type === 'shape') { L.type = 'image'; } L.img = c; L.orig = null; L.white = false; renderAll(); };
   $('#pR0').onclick = () => { commit(); L.rot = 0; renderAll(); };
+  if (window.bindExtraProps) bindExtraProps(L);
 }
 function renderPanelLight() { const p = page(); const rows = document.querySelectorAll('#layers .ly'); p.layers.slice().reverse().forEach((L, i) => { const r = rows[i]; if (!r) return; r.querySelector('.ln').textContent = L.name; r.querySelector('.op').textContent = L.type === 'bg' ? '' : Math.round(L.opacity * 100) + ' %'; }); }
 
@@ -597,7 +649,7 @@ function renderTabs() {
     t.querySelector('.x').onclick = () => { state.docs.splice(i, 1); state.cur = Math.min(state.cur, state.docs.length - 1); if (i < state.cur) state.cur--; renderAll(); };
     el.appendChild(t);
   });
-  const add = document.createElement('button'); add.id = 'addTab'; add.textContent = '+'; add.title = 'Öffnen'; add.onclick = () => $('#file').click(); el.appendChild(add);
+  const add = document.createElement('button'); add.id = 'addTab'; add.textContent = '+'; add.title = 'Öffnen'; add.onclick = () => openDialog(); el.appendChild(add);
 }
 function switchDoc(i) { state.cur = i; const d = doc(); if (!d.fitted) fitView(); renderAll(); }
 
@@ -614,11 +666,11 @@ $('#pgPrev').onclick = () => { const d = doc(); if (d.pageIdx > 0) { d.pageIdx--
 $('#pgNext').onclick = () => { const d = doc(); if (d.pageIdx < d.pages.length - 1) { d.pageIdx++; d.hist = []; d.fut = []; fitView(); renderAll(); } };
 
 function renderAll() { renderTabs(); renderPanel(); updateStatus(); updateSelbar(); document.querySelectorAll('#tools [data-tool]').forEach(b => b.classList.toggle('on', b.dataset.tool === state.tool)); redraw(); }
-function setTool(t) { state.tool = t; if (t !== 'select') { const p = page(); if (p) p.sel = null; } renderAll(); }
+function setTool(t) { state.tool = t; if (['move', 'text', 'replace'].includes(t)) { const p = page(); if (p) p.sel = null; } renderAll(); }
 document.querySelectorAll('#tools [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 
 // ---------- Kopfzeile ----------
-$('#btnOpen').onclick = () => $('#file').click();
+$('#btnOpen').onclick = () => openDialog();
 $('#file').onchange = async e => { for (const f of e.target.files) await openFile(f); e.target.value = ''; };
 $('#btnNew').onclick = () => { const p = { w: 210, h: 297, res: 8, layers: [] }; const bg = makeCanvas(210 * 2, 297 * 2); const g = bg.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, bg.width, bg.height); p.layers.push(newLayer({ type: 'bg', name: 'Hintergrund', img: bg, w: 210, h: 297, locked: true })); addDoc(newDoc(`Unbenannt ${state.docs.length + 1}`, 'A4', [p])); };
 $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
@@ -633,9 +685,15 @@ $('#panelToggle').onclick = () => $('#panel').classList.toggle('open');
 $('#panelClose').onclick = () => $('#panel').classList.remove('open');
 
 // ---------- Öffnen ----------
-async function openFile(f) {
+async function openFile(f, handle) {
+  const n0 = state.docs.length;
+  await openFileInner(f);
+  if (handle && state.docs.length > n0) doc().handle = handle;
+}
+async function openFileInner(f) {
+  if (/\.psd$/i.test(f.name) || f.type === 'image/vnd.adobe.photoshop') return openPsd(f);
   if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return openPdf(f);
-  if (!f.type.startsWith('image/')) return toast('Nur PDF oder Bilder');
+  if (!f.type.startsWith('image/')) return toast('Nur PDF, PSD oder Bilder');
   const img = await createImageBitmap(f).catch(() => null); if (!img) return toast('Bild konnte nicht gelesen werden');
   let c = makeCanvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0);
   const maxPx = 4096; if (Math.max(c.width, c.height) > maxPx) { const k = maxPx / Math.max(c.width, c.height), c2 = makeCanvas(c.width * k, c.height * k); c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); c = c2; }
@@ -685,57 +743,224 @@ function download(blob, name) {
   if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) { navigator.share({ files: [file] }).catch(() => {}); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$('#btnPng').onclick = () => { const d = doc(); if (!d) return; const p = page(); const c = renderRegion(p, { x: 0, y: 0, w: p.w, h: p.h }, Math.min(pageRes(p), 12)); c.toBlob(b => download(b, `${d.name}.png`), 'image/png'); };
 // PDF-Export: jede Seite wird fest zu EINEM Bild zusammengefügt (keine Ebenen, keine abtrennbaren Objekte, nicht umkehrbar).
 const EXPORT_RES = 300 / 25.4;
-async function flattenPage(d, p) {
-  const res = EXPORT_RES, c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
+function exportRes(d, p) { return d.pdf || d.kind === 'A4' ? EXPORT_RES : pageRes(p); }
+async function pageBackground(d, p, res) { // Hintergrund in Export-Auflösung (PDF-Seite neu gerendert)
+  if (!(d.pdf && p.pdfPage)) return p.layers[0];
+  const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
+  const vp = pg.getViewport({ scale: p.w * res / v1.width });
+  const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
+  await pg.render({ canvasContext: bgc, viewport: vp }).promise;
+  for (const cut of p.layers[0].cuts || []) eraseWithMask(bg, cut, p.layers[0], true);
+  return { ...p.layers[0], img: bg };
+}
+async function flattenPage(d, p, res = EXPORT_RES) {
+  const c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  let layers = p.layers;
-  if (d.pdf && p.pdfPage) { // Originalseite in voller Export-Auflösung neu rendern
-    const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
-    const vp = pg.getViewport({ scale: c.width / v1.width });
-    const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
-    await pg.render({ canvasContext: bgc, viewport: vp }).promise;
-    layers = [{ ...p.layers[0], img: bg }, ...p.layers.slice(1)];
-  }
+  const layers = [await pageBackground(d, p, res), ...p.layers.slice(1)];
   g.setTransform(res, 0, 0, res, 0, 0);
   for (const L of layers) drawLayer(g, L);
   return c;
 }
-$('#btnPdf').onclick = async () => {
-  const d = doc(); if (!d) return; toast('PDF wird erstellt – Ebenen werden zusammengefügt …');
+async function buildPdf(d) {
   await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument } = window.PDFLib;
   const out = await PDFDocument.create();
   out.setTitle(d.name); out.setProducer('Bildwerk'); out.setCreator('Bildwerk');
   for (const p of d.pages) {
-    const c = await flattenPage(d, p);
+    const c = await flattenPage(d, p, exportRes(d, p));
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
     const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
     const pdfPage = out.addPage([p.w * MM_PT, p.h * MM_PT]);
     pdfPage.drawImage(img, { x: 0, y: 0, width: p.w * MM_PT, height: p.h * MM_PT });
   }
-  const bytes = await out.save(); download(new Blob([bytes], { type: 'application/pdf' }), `${d.name} (bearbeitet).pdf`);
-  toast('PDF exportiert – eine Bildebene pro Seite');
+  return new Blob([await out.save()], { type: 'application/pdf' });
+}
+async function buildImage(d, p, type) { const c = await flattenPage(d, p, exportRes(d, p)); return new Promise(r => c.toBlob(r, type, 0.92)); }
+// PSD mit Ebenen (aktuelle Seite). Jede Ebene wird in Dokument-Pixel gerechnet (Drehung, Schatten eingerechnet), Deckkraft/Sichtbarkeit bleiben einstellbar.
+async function buildPsd(d) {
+  await loadScript('vendor/ag-psd.min.js');
+  const p = page(), res = exportRes(d, p), W = Math.round(p.w * res), H = Math.round(p.h * res);
+  const children = [];
+  const bgL = await pageBackground(d, p, res);
+  const layers = [bgL, ...p.layers.slice(1)];
+  for (const L of layers) {
+    if (L.type === 'bg' && L.emptyBg) continue;
+    const c = makeCanvas(W, H), g = c.getContext('2d'); g.setTransform(res, 0, 0, res, 0, 0);
+    drawLayer(g, { ...L, visible: true, opacity: 1, blend: undefined });
+    const crop = cropAlpha(c); if (!crop) continue;
+    children.push({ name: L.type === 'text' ? (L.text || L.name) : L.name, canvas: crop.c, left: crop.x, top: crop.y, opacity: L.type === 'bg' ? 1 : L.opacity, hidden: !L.visible, blendMode: L.blend ? L.blend.replace('-', ' ') : (L.psdBlend || 'normal') });
+  }
+  const comp = await flattenPage(d, p, res);
+  const dpi = Math.round(res * 25.4);
+  const psd = { width: W, height: H, canvas: comp, children,
+    imageResources: { resolutionInfo: { horizontalResolution: dpi, horizontalResolutionUnit: 'PPI', widthUnit: 'Inches', verticalResolution: dpi, verticalResolutionUnit: 'PPI', heightUnit: 'Inches' } } };
+  if (window.preparePsdColor) await preparePsdColor(d, psd);
+  const buf = window.agPsd.writePsd(psd, { generateThumbnail: true });
+  return new Blob([buf], { type: 'image/vnd.adobe.photoshop' });
+}
+const MODE_NAMES = { 0: 'Bitmap', 1: 'Graustufen', 2: 'Indizierte Farben', 3: 'RGB', 4: 'CMYK' };
+function applyPsdMask(cv, left, top, m) {
+  const w = cv.width, h = cv.height, a = makeCanvas(w, h), g = a.getContext('2d');
+  const def = m.defaultColor || 0; g.fillStyle = `rgb(${def},${def},${def})`; g.fillRect(0, 0, w, h);
+  g.clearRect((m.left || 0) - left, (m.top || 0) - top, m.canvas.width, m.canvas.height);
+  g.drawImage(m.canvas, (m.left || 0) - left, (m.top || 0) - top);
+  const id = g.getImageData(0, 0, w, h), d = id.data; for (let i = 0; i < d.length; i += 4) { d[i + 3] = d[i]; }
+  g.putImageData(id, 0, 0);
+  const o = makeCanvas(w, h), og = o.getContext('2d'); og.drawImage(cv, 0, 0); og.globalCompositeOperation = 'destination-in'; og.drawImage(a, 0, 0); return o;
+}
+function clipTo(cv, left, top, base) {
+  const o = makeCanvas(cv.width, cv.height), g = o.getContext('2d'); g.drawImage(cv, 0, 0);
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(base.cv, base.left - left, base.top - top); return o;
+}
+function cropAlpha(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) { const row = y * w * 4; for (let x = 0; x < w; x++) if (d[row + x * 4 + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } }
+  if (x1 < 0) return null;
+  const o = makeCanvas(x1 - x0 + 1, y1 - y0 + 1); o.getContext('2d').drawImage(c, -x0, -y0); return { c: o, x: x0, y: y0 };
+}
+async function openPsd(f) {
+  toast('PSD wird geladen …');
+  await loadScript('vendor/ag-psd.min.js');
+  let psd; try { psd = window.agPsd.readPsd(await f.arrayBuffer(), { skipThumbnail: true }); } catch (e) { console.warn(e); return toast('PSD konnte nicht gelesen werden'); }
+  const ri = psd.imageResources && psd.imageResources.resolutionInfo;
+  const dpi = ri && ri.horizontalResolution ? ri.horizontalResolution * (ri.horizontalResolutionUnit === 'PPCM' ? 2.54 : 1) : 72;
+  const mm = 25.4 / dpi, W = psd.width * mm, H = psd.height * mm;
+  const flat = []; let skipped = 0, effectsLost = 0; let base = null;
+  const gAngle = (psd.imageResources && psd.imageResources.globalAngle) ?? 120;
+  const BLENDS = ['multiply', 'screen', 'overlay', 'darken', 'lighten', 'color dodge', 'color burn', 'hard light', 'soft light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
+  const walk = (list, op, hidden) => { for (const ch of list || []) {
+    const o = op * (ch.opacity ?? 1), hd = hidden || !!ch.hidden;
+    if (ch.children) { walk(ch.children, ch.blendMode === 'pass through' || !ch.blendMode ? o : o, hd); continue; }
+    if (!ch.canvas || !ch.canvas.width) { skipped++; continue; }
+    let cv = ch.canvas;
+    // Ebenenmaske anwenden
+    if (ch.mask && ch.mask.canvas && !ch.mask.disabled) cv = applyPsdMask(cv, ch.left || 0, ch.top || 0, ch.mask);
+    // Schnittmaske: auf die darunterliegende Grundebene begrenzen
+    if (ch.clipping && base) cv = clipTo(cv, ch.left || 0, ch.top || 0, base);
+    const L = newLayer({ name: ch.name || 'Ebene', img: cv, x: (ch.left || 0) * mm, y: (ch.top || 0) * mm, w: cv.width * mm, h: cv.height * mm, opacity: o * (ch.fillOpacity ?? 1), visible: !hd });
+    const bm = (ch.blendMode || 'normal'); if (BLENDS.includes(bm)) L.blend = bm.replace(' ', '-'); else if (bm !== 'normal') L.psdBlend = bm;
+    const ds = ch.effects && ch.effects.dropShadow && ch.effects.dropShadow.find(x => x.enabled !== false);
+    if (ds && !ch.effects.disabled) {
+      const a = ((ds.useGlobalLight ? gAngle : ds.angle) ?? 120) * Math.PI / 180, dist = (ds.distance && ds.distance.value || 0) * mm, size = (ds.size && ds.size.value || 0) * mm;
+      const c = ds.color || { r: 0, g: 0, b: 0 }, hx = v => Math.round(v || 0).toString(16).padStart(2, '0');
+      L.shadow = { on: true, dx: -Math.cos(a) * dist, dy: Math.sin(a) * dist, blur: size, opacity: ds.opacity ?? 0.75, color: '#' + hx(c.r) + hx(c.g) + hx(c.b) };
+    }
+    if (ch.effects && Object.keys(ch.effects).some(k => !['dropShadow', 'scale', 'disabled'].includes(k))) effectsLost++;
+    if (!ch.clipping) base = { cv, left: ch.left || 0, top: ch.top || 0 };
+    flat.push(L);
+  } };
+  walk(psd.children, 1, false);
+  let bg;
+  const first = flat[0];
+  if (first && /^(hintergrund|background)$/i.test(first.name) && Math.abs(first.w - W) < mm && Math.abs(first.h - H) < mm) { flat.shift(); bg = { ...first, type: 'bg', locked: true, x: 0, y: 0 }; }
+  else if (!flat.length && psd.canvas) bg = newLayer({ type: 'bg', name: 'Hintergrund', img: psd.canvas, w: W, h: H, locked: true });
+  else bg = newLayer({ type: 'bg', name: 'Hintergrund (leer)', img: makeCanvas(2, 2), w: W, h: H, locked: true, emptyBg: true, visible: true });
+  if (bg.emptyBg) { const t = makeCanvas(2, 2); bg.img = t; }
+  const p = { w: W, h: H, res: 1 / mm, layers: [bg, ...flat] };
+  addDoc(newDoc(f.name.replace(/\.psd$/i, ''), 'PSD', [p]));
+  const d = doc(); d.psdMode = psd.colorMode ?? 3; d.psdBits = psd.bitsPerChannel || 8; d.colorSpace = 'original';
+  const notes = []; if (skipped) notes.push(`${skipped} Einstellungsebenen ausgelassen`); if (effectsLost) notes.push(`Effekte außer Schlagschatten bei ${effectsLost} Ebenen nicht übernommen`);
+  if (d.psdMode !== 3) notes.push(`${MODE_NAMES[d.psdMode] || 'Sonderfarbraum'} wird beim Bearbeiten als RGB angezeigt`);
+  toast(`PSD geöffnet: ${flat.length + (bg.emptyBg ? 0 : 1)} Ebenen` + (notes.length ? ' – ' + notes.join(', ') : ''));
+  renderAll();
+}
+
+// ---------- Öffnen und Speichern (direkt in die Datei, wo der Browser es erlaubt) ----------
+const canPick = 'showOpenFilePicker' in window && 'showSaveFilePicker' in window;
+const TYPES = {
+  pdf: { description: 'PDF', accept: { 'application/pdf': ['.pdf'] } },
+  psd: { description: 'Photoshop (PSD)', accept: { 'image/vnd.adobe.photoshop': ['.psd'] } },
+  jpg: { description: 'JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } },
+  png: { description: 'PNG', accept: { 'image/png': ['.png'] } },
 };
+async function openDialog() {
+  if (!canPick) return $('#file').click();
+  let hs; try { hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'PDF, PSD, Bilder, Arbeitsstand', accept: { 'application/pdf': ['.pdf'], 'image/vnd.adobe.photoshop': ['.psd'], 'image/*': ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.gif'], 'application/x-bildwerk': ['.bildwerk'] } }] }); } catch (e) { return; }
+  for (const h of hs) await openFile(await h.getFile(), h);
+}
+async function writeHandle(h, blob) {
+  if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('keine Schreibrechte');
+  const w = await h.createWritable(); await w.write(blob); await w.close();
+}
+async function saveAs(blob, name, fmt) {
+  if (canPick) {
+    let h; try { h = await window.showSaveFilePicker({ suggestedName: name, types: [TYPES[fmt]] }); } catch (e) { return null; }
+    await writeHandle(h, blob); toast(`Gespeichert: ${h.name}`); return h;
+  }
+  download(blob, name); return null;
+}
+function fmtOf(d) { return { PSD: 'psd', PDF: 'pdf', JPG: 'jpg', PNG: 'png' }[d.kind] || (d.kind === 'A4' ? 'pdf' : 'png'); }
+async function buildFor(d, fmt) {
+  if (fmt === 'pdf') return buildPdf(d);
+  if (fmt === 'psd') return buildPsd(d);
+  return buildImage(d, page(), fmt === 'jpg' ? 'image/jpeg' : 'image/png');
+}
+async function exportAs(fmt) {
+  const d = doc(); if (!d) return;
+  toast({ pdf: 'PDF wird erstellt – Ebenen werden zusammengefügt …', psd: 'PSD wird erstellt – Ebenen bleiben erhalten …', jpg: 'JPEG wird erstellt …', png: 'PNG wird erstellt …' }[fmt]);
+  if ((fmt === 'jpg' || fmt === 'png') && d.pages.length > 1) { // jede Seite als eigene Datei
+    for (let i = 0; i < d.pages.length; i++) download(await buildImage(d, d.pages[i], fmt === 'jpg' ? 'image/jpeg' : 'image/png'), `${d.name} Seite ${i + 1}.${fmt}`);
+    return toast(`${d.pages.length} Seiten als ${fmt.toUpperCase()} gespeichert`);
+  }
+  if (fmt === 'psd' && d.pages.length > 1) toast(`PSD enthält Seite ${d.pageIdx + 1} (PSD kennt nur eine Seite)`);
+  const blob = await buildFor(d, fmt);
+  const name = `${d.name}${fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''}.${fmt}`;
+  await saveAs(blob, name, fmt);
+}
+async function save() {
+  const d = doc(); if (!d) return;
+  const fmt = fmtOf(d);
+  if (d.handle && canPick) {
+    if (fmt === 'pdf' && !d.pdfOverwriteOk) return askConfirm('Original-PDF überschreiben? Alle Ebenen werden fest eingerechnet, das lässt sich in der Datei nicht rückgängig machen.', 'Überschreiben', async () => { d.pdfOverwriteOk = true; await save(); }, 'Als Kopie', () => exportAs('pdf'));
+    toast('Speichere …');
+    try { await writeHandle(d.handle, await buildFor(d, fmt)); toast(`Gespeichert in „${d.handle.name}“`); d.saved = true; }
+    catch (e) { console.warn(e); toast('Speichern nicht erlaubt – bitte „Speichern unter“'); }
+    return;
+  }
+  const h = await (async () => { const blob = await buildFor(d, fmt); return saveAs(blob, `${d.name}${fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''}.${fmt}`, fmt); })();
+  if (h) d.handle = h;
+  if (!canPick) toast('Datei geladen – Safari speichert in „Downloads“');
+}
+function askConfirm(text, okLabel, ok, altLabel, alt) {
+  const el = $('#confirm'); el.querySelector('.t').textContent = text;
+  const [b1, b2, b3] = el.querySelectorAll('button'); b1.textContent = okLabel; b2.textContent = altLabel;
+  const close = () => el.classList.remove('show');
+  b1.onclick = () => { close(); ok(); }; b2.onclick = () => { close(); alt(); }; b3.onclick = close;
+  el.classList.add('show');
+}
+$('#btnSave').onclick = () => save();
+$('#btnPdf').onclick = () => exportAs('pdf');
+$('#btnPsd').onclick = () => exportAs('psd');
+$('#btnJpg').onclick = () => exportAs('jpg');
+$('#btnPng').onclick = () => exportAs('png');
 
 // ---------- Tastatur ----------
 window.addEventListener('keydown', e => {
-  if (e.target.closest && e.target.closest('input,select')) return;
+  if (isTyping(e)) return;
+  if (document.activeElement && document.activeElement.matches && document.activeElement.matches('input[type=checkbox],input[type=range],input[type=color]') && !e.metaKey && !e.ctrlKey) document.activeElement.blur();
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && k === 's') { e.preventDefault(); e.shiftKey ? exportAs(fmtOf(doc())) : save(); return; }
+  if (mod && k === 'o') { e.preventDefault(); openDialog(); return; }
   if (mod && k === 'c') { e.preventDefault(); copy(); return; }
-  if (mod && k === 'j') { e.preventDefault(); dupLayer(); return; }
+  if (mod && k === 'x') { e.preventDefault(); cutToClipboard(); return; }
+  if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
+  if (mod && k === 'd') { e.preventDefault(); const p = page(); if (p) { p.sel = null; updateSelbar(); redraw(); } return; }
+  if (mod && e.shiftKey && k === 'i') { e.preventDefault(); const p = page(); if (p && p.sel) { invertSelection(p); redraw(); } return; }
+  if (mod && k === 'j') { e.preventDefault(); if (e.shiftKey) cutSelection(true); else dupLayer(); return; }
   if (mod && k === 'r') { e.preventDefault(); $('#btnRulers').onclick(); return; }
   if (mod && k === '0') { e.preventDefault(); fitView(); return; }
   if (mod && (k === '+' || k === '=')) { e.preventDefault(); zoomAt(1.25, VW / 2, VH / 2); return; }
   if (mod && k === '-') { e.preventDefault(); zoomAt(0.8, VW / 2, VH / 2); return; }
   if (mod) return;
   if (k === ' ') { if (!spaceDown) { spaceDown = true; stage.style.cursor = 'grab'; } e.preventDefault(); return; }
-  if (k === 'v') setTool('move'); else if (k === 'm') setTool('select'); else if (k === 't') setTool('text'); else if (k === 'r') setTool('replace'); else if (k === 'h') setTool('hand');
+  if (k === 'v') setTool('move'); else if (k === 'm') setTool(e.shiftKey ? 'ellipse' : 'select'); else if (k === 'w') setTool('wand'); else if (k === 'i') setTool('pick'); else if (k === 't') setTool('text'); else if (k === 'r') setTool('replace'); else if (k === 'h') setTool('hand');
+  else if (EXT_KEYS[k]) setTool(EXT_KEYS[k]);
   else if (k === 'escape') { const p = page(); if (p) { p.sel = null; updateSelbar(); redraw(); } }
-  else if (k === 'delete' || k === 'backspace') { e.preventDefault(); delLayer(); }
+  else if (k === 'delete' || k === 'backspace') { e.preventDefault(); if (page() && page().sel) cutSelection(false); else delLayer(); }
   else if (k.startsWith('arrow')) {
     const L = activeLayer(); if (!L || L.type === 'bg') return; e.preventDefault(); commit(); const st = e.shiftKey ? 10 : 1;
     if (k === 'arrowleft') L.x -= st; if (k === 'arrowright') L.x += st; if (k === 'arrowup') L.y -= st; if (k === 'arrowdown') L.y += st; redraw(); renderProps();
@@ -776,8 +1001,8 @@ function demoSignature() {
 }
 
 new ResizeObserver(resize).observe($('#stageWrap'));
-state.docs.push(demoSignature()); state.cur = 0;
-demoContractPdf().then(b => openPdfBytes(b, 'Mietvertrag.pdf', 0)).catch(e => console.warn('Demo', e));
+{ const sig = demoSignature(); sig.demo = true; state.docs.push(sig); state.cur = 0; }
+demoContractPdf().then(async b => { await openPdfBytes(b, 'Mietvertrag.pdf', 0); state.docs[0].demo = true; }).catch(e => console.warn('Demo', e));
 document.fonts && document.fonts.ready.then(redraw);
 resize(); renderAll();
 window.__bw = { state, doc, page, activeLayer }; // für Tests
@@ -888,3 +1113,163 @@ function replaceText(p, t) {
   if ($('#panel').classList.contains('open') || window.innerWidth > 820) setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30);
   toast(origFamily ? `Schrift ${info.raw} übernommen – neuen Text eintippen` : `${info.raw} → ${info.sub.label} – neuen Text eintippen`);
 }
+
+
+// ---------- Auswahl als Pixelmaske (Rechteck, Ellipse, Zauberstab) ----------
+// p.sel = { x,y,w,h (Begrenzung, mm), mask: Canvas über die ganze Seite, mres px/mm, feather mm, overlay }
+function maskRes(p) { return Math.min(pageRes(p), 2400 / Math.max(p.w, p.h)); }
+function newMask(p) { const r = maskRes(p); return { mres: r, mask: makeCanvas(p.w * r, p.h * r) }; }
+function combine(p, draw, op) {
+  const prev = p.sel && op !== 'new' ? p.sel : null;
+  const { mres, mask } = prev ? { mres: prev.mres, mask: prev.mask } : newMask(p);
+  const c = makeCanvas(mask.width, mask.height), g = c.getContext('2d');
+  if (prev) g.drawImage(mask, 0, 0);
+  g.globalCompositeOperation = op === 'sub' ? 'destination-out' : 'source-over';
+  g.setTransform(mres, 0, 0, mres, 0, 0); g.fillStyle = '#000'; draw(g);
+  setSel(p, c, mres);
+}
+function setSel(p, mask, mres) {
+  // Begrenzung aus der Maske ermitteln
+  const g = mask.getContext('2d', { willReadFrequently: true }), d = g.getImageData(0, 0, mask.width, mask.height).data;
+  let x0 = mask.width, y0 = mask.height, x1 = -1, y1 = -1;
+  for (let y = 0; y < mask.height; y++) for (let x = 0; x < mask.width; x++) if (d[(y * mask.width + x) * 4 + 3] > 8) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+  if (x1 < 0) { p.sel = null; updateSelbar(); redraw(); return; }
+  const f = state.feather, pad = f * 1.5;
+  const bx = clamp(x0 / mres - pad, 0, p.w), by = clamp(y0 / mres - pad, 0, p.h);
+  p.sel = { x: bx, y: by, w: clamp((x1 + 1) / mres + pad, 0, p.w) - bx, h: clamp((y1 + 1) / mres + pad, 0, p.h) - by, mask, mres, feather: f };
+  buildOverlay(p); updateSelbar(); redraw();
+}
+function shapeSelect(p, m) {
+  combine(p, g => { g.beginPath(); if (m.shape === 'ellipse') g.ellipse(m.x + m.w / 2, m.y + m.h / 2, m.w / 2, m.h / 2, 0, 0, 7); else g.rect(m.x, m.y, m.w, m.h); g.fill(); }, m.op);
+}
+function selectAll() { const p = page(); if (!p) return; if (!['select', 'ellipse', 'wand'].includes(state.tool)) state.tool = 'select'; combine(p, g => g.fillRect(0, 0, p.w, p.h), 'new'); renderAll(); }
+function invertSelection(p) {
+  const s = p.sel, c = makeCanvas(s.mask.width, s.mask.height), g = c.getContext('2d');
+  g.fillStyle = '#000'; g.fillRect(0, 0, c.width, c.height); g.globalCompositeOperation = 'destination-out'; g.drawImage(s.mask, 0, 0);
+  setSel(p, c, s.mres);
+}
+function inSelection(p, m) {
+  const s = p && p.sel; if (!s || m.x < s.x || m.y < s.y || m.x > s.x + s.w || m.y > s.y + s.h) return false;
+  const a = s.mask.getContext('2d', { willReadFrequently: true }).getImageData(clamp(Math.floor(m.x * s.mres), 0, s.mask.width - 1), clamp(Math.floor(m.y * s.mres), 0, s.mask.height - 1), 1, 1).data[3];
+  return a > 60;
+}
+// Weiche Kante: Maske weichzeichnen (Canvas-Filter, sonst Verkleinern/Vergrößern als Ersatz)
+function softMask(s) {
+  if (!s.feather) return s.mask;
+  if (s.soft && s.soft.f === s.feather) return s.soft.c;
+  const r = s.feather * s.mres, c = makeCanvas(s.mask.width, s.mask.height), g = c.getContext('2d');
+  if ('filter' in g) { g.filter = `blur(${r / 2}px)`; g.drawImage(s.mask, 0, 0); g.filter = 'none'; }
+  if (!('filter' in g) || !hasAlphaSpread(c)) {
+    g.clearRect(0, 0, c.width, c.height); const k = Math.max(1, r / 2), sm = makeCanvas(c.width / k, c.height / k), sg = sm.getContext('2d');
+    sg.imageSmoothingQuality = 'high'; sg.drawImage(s.mask, 0, 0, sm.width, sm.height); g.imageSmoothingQuality = 'high'; g.drawImage(sm, 0, 0, c.width, c.height);
+  }
+  s.soft = { f: s.feather, c }; return c;
+}
+function hasAlphaSpread(c) { const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; for (let i = 3; i < d.length; i += 4 * 97) if (d[i] > 0 && d[i] < 250) return true; return false; }
+// Maske auf ein Bild anwenden, das den Bereich r (mm) mit res px/mm zeigt
+function applyMaskTo(c, s, r, res) {
+  const g = c.getContext('2d'); g.save(); g.globalCompositeOperation = 'destination-in';
+  g.setTransform(res / s.mres, 0, 0, res / s.mres, -r.x * res, -r.y * res); g.drawImage(softMask(s), 0, 0); g.restore();
+}
+function buildOverlay(p) {
+  const s = p.sel, w = s.mask.width, h = s.mask.height;
+  const d = s.mask.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const o = makeCanvas(w, h), og = o.getContext('2d'), od = og.createImageData(w, h), q = od.data;
+  const on = i => d[i * 4 + 3] > 127;
+  for (let y = 0; y < h; y++) for (let x = 0; x < w; x++) {
+    const i = y * w + x; if (!on(i)) continue;
+    const edge = x === 0 || y === 0 || x === w - 1 || y === h - 1 || !on(i - 1) || !on(i + 1) || !on(i - w) || !on(i + w);
+    const j = i * 4;
+    if (edge) { const dark = ((x + y) >> 2) & 1; q[j] = q[j + 1] = q[j + 2] = dark ? 0 : 255; q[j + 3] = 255; }
+    else { q[j] = 59; q[j + 1] = 139; q[j + 2] = 255; q[j + 3] = 30; }
+  }
+  og.putImageData(od, 0, 0); s.overlay = o;
+}
+// Zauberstab: ähnliche Farben (Toleranz) ab dem angeklickten Punkt, auf allen sichtbaren Ebenen
+function wandSelect(p, m, op) {
+  if (m.x < 0 || m.y < 0 || m.x > p.w || m.y > p.h) return;
+  const r = maskRes(p), img = renderRegion(p, { x: 0, y: 0, w: p.w, h: p.h }, r), w = img.width, h = img.height;
+  const d = img.getContext('2d', { willReadFrequently: true }).getImageData(0, 0, w, h).data;
+  const sx = clamp(Math.floor(m.x * r), 0, w - 1), sy = clamp(Math.floor(m.y * r), 0, h - 1), si = (sy * w + sx) * 4;
+  const R = d[si], G = d[si + 1], B = d[si + 2], A = d[si + 3], tol = state.wandTol;
+  const ok = i => Math.max(Math.abs(d[i] - R), Math.abs(d[i + 1] - G), Math.abs(d[i + 2] - B), Math.abs(d[i + 3] - A)) <= tol;
+  const sel = new Uint8Array(w * h);
+  if (state.wandContig) {
+    const st = new Int32Array(w * h); let n = 0; st[n++] = sy * w + sx; sel[sy * w + sx] = 1;
+    while (n) { const i = st[--n], x = i % w, y = (i - x) / w;
+      for (const j of [x > 0 ? i - 1 : -1, x < w - 1 ? i + 1 : -1, y > 0 ? i - w : -1, y < h - 1 ? i + w : -1]) if (j >= 0 && !sel[j] && ok(j * 4)) { sel[j] = 1; st[n++] = j; } }
+  } else for (let i = 0; i < w * h; i++) if (ok(i * 4)) sel[i] = 1;
+  const c = makeCanvas(w, h), g = c.getContext('2d'), id = g.createImageData(w, h);
+  for (let i = 0; i < w * h; i++) if (sel[i]) id.data[i * 4 + 3] = 255;
+  g.putImageData(id, 0, 0);
+  combine(p, gg => { gg.setTransform(1, 0, 0, 1, 0, 0); gg.drawImage(c, 0, 0); }, op);
+}
+// Ausschneiden: Pixel der aktiven Ebene (Bild oder Hintergrund) unter der Auswahl herauslösen
+function layerPixelMatrix(L) { // Ebenen-Pixel -> Seite (mm)
+  return new DOMMatrix().translate(L.x + L.w / 2, L.y + L.h / 2).rotate(L.rot).translate(-L.w / 2, -L.h / 2).scale(L.w / L.img.width, L.h / L.img.height);
+}
+function maskForLayer(L, s) { // Auswahlmaske in Pixel-Raum der Ebene
+  const c = makeCanvas(L.img.width, L.img.height), g = c.getContext('2d');
+  const inv = layerPixelMatrix(L).inverse(); g.setTransform(inv.multiply(new DOMMatrix().scale(1 / s.mres))); g.drawImage(softMask(s), 0, 0); return c;
+}
+function eraseWithMask(img, cut, L, white) { // für PDF-Export: gespeicherte Schnitte im Hintergrund wiederholen (cut in Seiten-mm, ggf. mit Versatz nach Zuschneiden)
+  const g = img.getContext('2d'), k = img.width / L.w; g.save();
+  const m = makeCanvas(img.width, img.height), mg = m.getContext('2d'); mg.setTransform(k / cut.mres, 0, 0, k / cut.mres, ((cut.ox || 0) - L.x) * k, ((cut.oy || 0) - L.y) * k); mg.drawImage(cut.soft, 0, 0);
+  if (white) { const wc = makeCanvas(img.width, img.height), wg = wc.getContext('2d'); wg.fillStyle = '#fff'; wg.fillRect(0, 0, wc.width, wc.height); wg.globalCompositeOperation = 'destination-in'; wg.drawImage(m, 0, 0); g.drawImage(wc, 0, 0); }
+  else { g.globalCompositeOperation = 'destination-out'; g.drawImage(m, 0, 0); }
+  g.restore();
+}
+function cutSelection(keep, toClip) {
+  const p = page(), s = p && p.sel; if (!s) return;
+  let L = activeLayer();
+  if (!L || L.type === 'text') { toast('Ausschneiden geht bei Bild- und Hintergrundebenen – Ebene rechts wählen'); return; }
+  if (!L.visible) { toast('Die gewählte Ebene ist ausgeblendet'); return; }
+  commit();
+  const mk = maskForLayer(L, s), W = L.img.width, H = L.img.height;
+  // herausgelöster Teil
+  const part = makeCanvas(W, H), pg = part.getContext('2d'); pg.drawImage(L.img, 0, 0); pg.globalCompositeOperation = 'destination-in'; pg.drawImage(mk, 0, 0);
+  // Rest
+  const rest = makeCanvas(W, H), rg = rest.getContext('2d'); rg.drawImage(L.img, 0, 0);
+  if (L.type === 'bg') { const wc = makeCanvas(W, H), wg = wc.getContext('2d'); wg.fillStyle = '#fff'; wg.fillRect(0, 0, W, H); wg.globalCompositeOperation = 'destination-in'; wg.drawImage(mk, 0, 0); rg.drawImage(wc, 0, 0); }
+  else { rg.globalCompositeOperation = 'destination-out'; rg.drawImage(mk, 0, 0); }
+  const idx = p.layers.indexOf(L), nl = { ...L, img: rest };
+  if (L.type === 'bg') nl.cuts = [...(L.cuts || []), { mres: s.mres, soft: softMask(s) }];
+  p.layers[idx] = nl;
+  // Teil auf seine Begrenzung zuschneiden
+  const crop = cropToSel(part, L, s);
+  if (toClip) { state.clip = { img: crop.img, w: crop.w, h: crop.h, name: 'Ausschnitt', opacity: L.type === 'bg' ? 1 : L.opacity }; p.active = nl.id; p.sel = null; renderAll(); toast('Ausgeschnitten – mit „Einfügen“ (Cmd+V) einsetzen'); return; }
+  if (keep) {
+    const C = newLayer({ name: 'Ausgeschnitten', img: crop.img, x: crop.x, y: crop.y, w: crop.w, h: crop.h, rot: crop.rot, opacity: L.type === 'bg' ? 1 : L.opacity });
+    p.layers.splice(idx + 1, 0, C); p.active = C.id; p.sel = null; setTool('move'); toast('Ausgeschnitten – als eigene Ebene, jetzt verschiebbar');
+  } else { p.active = nl.id; renderAll(); toast('Auswahl entfernt'); }
+}
+function cutToClipboard() { const p = page(); if (p && p.sel) cutSelection(false, true); }
+function cropToSel(img, L, s) {
+  if (L.rot) return { img, x: L.x, y: L.y, w: L.w, h: L.h, rot: L.rot };
+  const kx = img.width / L.w, ky = img.height / L.h;
+  const x0 = clamp(Math.floor((s.x - L.x) * kx), 0, img.width), y0 = clamp(Math.floor((s.y - L.y) * ky), 0, img.height);
+  const x1 = clamp(Math.ceil((s.x + s.w - L.x) * kx), 0, img.width), y1 = clamp(Math.ceil((s.y + s.h - L.y) * ky), 0, img.height);
+  const c = makeCanvas(Math.max(1, x1 - x0), Math.max(1, y1 - y0)); c.getContext('2d').drawImage(img, -x0, -y0);
+  return { img: c, x: L.x + x0 / kx, y: L.y + y0 / ky, w: c.width / kx, h: c.height / ky, rot: 0 };
+}
+function fillSelection() {
+  const p = page(), s = p && p.sel; if (!s) return;
+  const res = pageRes(p), c = makeCanvas(s.w * res, s.h * res), g = c.getContext('2d'); g.fillStyle = state.fg; g.fillRect(0, 0, c.width, c.height);
+  applyMaskTo(c, s, s, res); addImageLayer(c, s.w, s.h, 'Füllung', s.x, s.y); toast('Auswahl mit Vordergrundfarbe gefüllt (eigene Ebene)');
+}
+// ---------- Pipette ----------
+function pickColor(m) {
+  const p = page(); if (m.x < 0 || m.y < 0 || m.x > p.w || m.y > p.h) return;
+  const c = renderRegion(p, { x: m.x - 0.25, y: m.y - 0.25, w: 0.5, h: 0.5 }, 8), d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data;
+  let r = 0, g = 0, b = 0, n = 0; for (let i = 0; i < d.length; i += 4) if (d[i + 3]) { r += d[i]; g += d[i + 1]; b += d[i + 2]; n++; }
+  if (!n) { r = g = b = 255; n = 1; }
+  setFg('#' + [r, g, b].map(v => Math.round(v / n).toString(16).padStart(2, '0')).join(''));
+  const L = activeLayer();
+  if (L && L.type === 'text') { commit(); L.color = state.fg; renderProps(true); redraw(); toast(`Farbe ${state.fg} – auf Text übertragen`); }
+  else toast(`Farbe ${state.fg} aufgenommen`);
+}
+function setFg(c) { state.fg = c; $('#fgColor').value = c; }
+$('#fgColor').addEventListener('input', e => { state.fg = e.target.value; });
+$('#optTol').addEventListener('input', e => { state.wandTol = +e.target.value; $('#optTolVal').textContent = e.target.value; });
+$('#optContig').addEventListener('change', e => { state.wandContig = e.target.checked; });
+$('#optFeather').addEventListener('change', e => { state.feather = Math.max(0, parseFloat(String(e.target.value).replace(',', '.')) || 0); const p = page(); if (p && p.sel) { p.sel.feather = state.feather; redraw(); } });
