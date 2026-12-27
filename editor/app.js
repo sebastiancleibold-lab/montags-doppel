@@ -70,6 +70,7 @@ function drawLayer(ctx, L) {
   if (!L.visible) return;
   ctx.save();
   ctx.globalAlpha = L.opacity;
+  if (L.blend && L.blend !== 'normal') ctx.globalCompositeOperation = L.blend;
   if (L.shadow && L.shadow.on) { // Schlagschatten: Versatz/Weichheit in mm, unabhängig von der Drehung
     const t = ctx.getTransform(), sc = Math.hypot(t.a, t.b), S = L.shadow;
     const c = S.color.match(/\w\w/g).map(h => parseInt(h, 16));
@@ -631,7 +632,7 @@ function renderTabs() {
     t.querySelector('.x').onclick = () => { state.docs.splice(i, 1); state.cur = Math.min(state.cur, state.docs.length - 1); if (i < state.cur) state.cur--; renderAll(); };
     el.appendChild(t);
   });
-  const add = document.createElement('button'); add.id = 'addTab'; add.textContent = '+'; add.title = 'Öffnen'; add.onclick = () => $('#file').click(); el.appendChild(add);
+  const add = document.createElement('button'); add.id = 'addTab'; add.textContent = '+'; add.title = 'Öffnen'; add.onclick = () => openDialog(); el.appendChild(add);
 }
 function switchDoc(i) { state.cur = i; const d = doc(); if (!d.fitted) fitView(); renderAll(); }
 
@@ -652,7 +653,7 @@ function setTool(t) { state.tool = t; if (['move', 'text', 'replace'].includes(t
 document.querySelectorAll('#tools [data-tool]').forEach(b => b.onclick = () => setTool(b.dataset.tool));
 
 // ---------- Kopfzeile ----------
-$('#btnOpen').onclick = () => $('#file').click();
+$('#btnOpen').onclick = () => openDialog();
 $('#file').onchange = async e => { for (const f of e.target.files) await openFile(f); e.target.value = ''; };
 $('#btnNew').onclick = () => { const p = { w: 210, h: 297, res: 8, layers: [] }; const bg = makeCanvas(210 * 2, 297 * 2); const g = bg.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, bg.width, bg.height); p.layers.push(newLayer({ type: 'bg', name: 'Hintergrund', img: bg, w: 210, h: 297, locked: true })); addDoc(newDoc(`Unbenannt ${state.docs.length + 1}`, 'A4', [p])); };
 $('#btnUndo').onclick = undo; $('#btnRedo').onclick = redo;
@@ -667,9 +668,15 @@ $('#panelToggle').onclick = () => $('#panel').classList.toggle('open');
 $('#panelClose').onclick = () => $('#panel').classList.remove('open');
 
 // ---------- Öffnen ----------
-async function openFile(f) {
+async function openFile(f, handle) {
+  const n0 = state.docs.length;
+  await openFileInner(f);
+  if (handle && state.docs.length > n0) doc().handle = handle;
+}
+async function openFileInner(f) {
+  if (/\.psd$/i.test(f.name) || f.type === 'image/vnd.adobe.photoshop') return openPsd(f);
   if (f.type === 'application/pdf' || /\.pdf$/i.test(f.name)) return openPdf(f);
-  if (!f.type.startsWith('image/')) return toast('Nur PDF oder Bilder');
+  if (!f.type.startsWith('image/')) return toast('Nur PDF, PSD oder Bilder');
   const img = await createImageBitmap(f).catch(() => null); if (!img) return toast('Bild konnte nicht gelesen werden');
   let c = makeCanvas(img.width, img.height); c.getContext('2d').drawImage(img, 0, 0);
   const maxPx = 4096; if (Math.max(c.width, c.height) > maxPx) { const k = maxPx / Math.max(c.width, c.height), c2 = makeCanvas(c.width * k, c.height * k); c2.getContext('2d').drawImage(c, 0, 0, c2.width, c2.height); c = c2; }
@@ -719,40 +726,197 @@ function download(blob, name) {
   if (navigator.canShare && navigator.canShare({ files: [file] }) && /iPhone|iPad|Macintosh/.test(navigator.userAgent) && 'ontouchend' in document) { navigator.share({ files: [file] }).catch(() => {}); return; }
   const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000);
 }
-$('#btnPng').onclick = () => { const d = doc(); if (!d) return; const p = page(); const c = renderRegion(p, { x: 0, y: 0, w: p.w, h: p.h }, Math.min(pageRes(p), 12)); c.toBlob(b => download(b, `${d.name}.png`), 'image/png'); };
 // PDF-Export: jede Seite wird fest zu EINEM Bild zusammengefügt (keine Ebenen, keine abtrennbaren Objekte, nicht umkehrbar).
 const EXPORT_RES = 300 / 25.4;
-async function flattenPage(d, p) {
-  const res = EXPORT_RES, c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
+function exportRes(d, p) { return d.pdf || d.kind === 'A4' ? EXPORT_RES : pageRes(p); }
+async function pageBackground(d, p, res) { // Hintergrund in Export-Auflösung (PDF-Seite neu gerendert)
+  if (!(d.pdf && p.pdfPage)) return p.layers[0];
+  const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
+  const vp = pg.getViewport({ scale: p.w * res / v1.width });
+  const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
+  await pg.render({ canvasContext: bgc, viewport: vp }).promise;
+  for (const cut of p.layers[0].cuts || []) eraseWithMask(bg, cut, p, true);
+  return { ...p.layers[0], img: bg };
+}
+async function flattenPage(d, p, res = EXPORT_RES) {
+  const c = makeCanvas(p.w * res, p.h * res), g = c.getContext('2d');
   g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height);
-  let layers = p.layers;
-  if (d.pdf && p.pdfPage) { // Originalseite in voller Export-Auflösung neu rendern
-    const pg = await d.pdf.getPage(p.pdfPage), v1 = pg.getViewport({ scale: 1 });
-    const vp = pg.getViewport({ scale: c.width / v1.width });
-    const bg = makeCanvas(vp.width, vp.height), bgc = bg.getContext('2d'); bgc.fillStyle = '#fff'; bgc.fillRect(0, 0, bg.width, bg.height);
-    await pg.render({ canvasContext: bgc, viewport: vp }).promise;
-    for (const cut of p.layers[0].cuts || []) eraseWithMask(bg, cut, p, true);
-    layers = [{ ...p.layers[0], img: bg }, ...p.layers.slice(1)];
-  }
+  const layers = [await pageBackground(d, p, res), ...p.layers.slice(1)];
   g.setTransform(res, 0, 0, res, 0, 0);
   for (const L of layers) drawLayer(g, L);
   return c;
 }
-$('#btnPdf').onclick = async () => {
-  const d = doc(); if (!d) return; toast('PDF wird erstellt – Ebenen werden zusammengefügt …');
+async function buildPdf(d) {
   await loadScript(VENDOR + 'pdf-lib.min.js'); const { PDFDocument } = window.PDFLib;
   const out = await PDFDocument.create();
   out.setTitle(d.name); out.setProducer('Bildwerk'); out.setCreator('Bildwerk');
   for (const p of d.pages) {
-    const c = await flattenPage(d, p);
+    const c = await flattenPage(d, p, exportRes(d, p));
     const blob = await new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
     const img = await out.embedJpg(new Uint8Array(await blob.arrayBuffer()));
     const pdfPage = out.addPage([p.w * MM_PT, p.h * MM_PT]);
     pdfPage.drawImage(img, { x: 0, y: 0, width: p.w * MM_PT, height: p.h * MM_PT });
   }
-  const bytes = await out.save(); download(new Blob([bytes], { type: 'application/pdf' }), `${d.name} (bearbeitet).pdf`);
-  toast('PDF exportiert – eine Bildebene pro Seite');
+  return new Blob([await out.save()], { type: 'application/pdf' });
+}
+async function buildImage(d, p, type) { const c = await flattenPage(d, p, exportRes(d, p)); return new Promise(r => c.toBlob(r, type, 0.92)); }
+// PSD mit Ebenen (aktuelle Seite). Jede Ebene wird in Dokument-Pixel gerechnet (Drehung, Schatten eingerechnet), Deckkraft/Sichtbarkeit bleiben einstellbar.
+async function buildPsd(d) {
+  await loadScript('vendor/ag-psd.min.js');
+  const p = page(), res = exportRes(d, p), W = Math.round(p.w * res), H = Math.round(p.h * res);
+  const children = [];
+  const bgL = await pageBackground(d, p, res);
+  const layers = [bgL, ...p.layers.slice(1)];
+  for (const L of layers) {
+    if (L.type === 'bg' && L.emptyBg) continue;
+    const c = makeCanvas(W, H), g = c.getContext('2d'); g.setTransform(res, 0, 0, res, 0, 0);
+    drawLayer(g, { ...L, visible: true, opacity: 1 });
+    const crop = cropAlpha(c); if (!crop) continue;
+    children.push({ name: L.type === 'text' ? (L.text || L.name) : L.name, canvas: crop.c, left: crop.x, top: crop.y, opacity: L.type === 'bg' ? 1 : L.opacity, hidden: !L.visible });
+  }
+  const comp = await flattenPage(d, p, res);
+  const dpi = Math.round(res * 25.4);
+  const psd = { width: W, height: H, canvas: comp, children,
+    imageResources: { resolutionInfo: { horizontalResolution: dpi, horizontalResolutionUnit: 'PPI', widthUnit: 'Inches', verticalResolution: dpi, verticalResolutionUnit: 'PPI', heightUnit: 'Inches' } } };
+  const buf = window.agPsd.writePsd(psd, { generateThumbnail: true });
+  return new Blob([buf], { type: 'image/vnd.adobe.photoshop' });
+}
+const MODE_NAMES = { 0: 'Bitmap', 1: 'Graustufen', 2: 'Indizierte Farben', 3: 'RGB', 4: 'CMYK' };
+function applyPsdMask(cv, left, top, m) {
+  const w = cv.width, h = cv.height, a = makeCanvas(w, h), g = a.getContext('2d');
+  const def = m.defaultColor || 0; g.fillStyle = `rgb(${def},${def},${def})`; g.fillRect(0, 0, w, h);
+  g.clearRect((m.left || 0) - left, (m.top || 0) - top, m.canvas.width, m.canvas.height);
+  g.drawImage(m.canvas, (m.left || 0) - left, (m.top || 0) - top);
+  const id = g.getImageData(0, 0, w, h), d = id.data; for (let i = 0; i < d.length; i += 4) { d[i + 3] = d[i]; }
+  g.putImageData(id, 0, 0);
+  const o = makeCanvas(w, h), og = o.getContext('2d'); og.drawImage(cv, 0, 0); og.globalCompositeOperation = 'destination-in'; og.drawImage(a, 0, 0); return o;
+}
+function clipTo(cv, left, top, base) {
+  const o = makeCanvas(cv.width, cv.height), g = o.getContext('2d'); g.drawImage(cv, 0, 0);
+  g.globalCompositeOperation = 'destination-in'; g.drawImage(base.cv, base.left - left, base.top - top); return o;
+}
+function cropAlpha(c) {
+  const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data, w = c.width, h = c.height;
+  let x0 = w, y0 = h, x1 = -1, y1 = -1;
+  for (let y = 0; y < h; y++) { const row = y * w * 4; for (let x = 0; x < w; x++) if (d[row + x * 4 + 3]) { if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; y1 = y; } }
+  if (x1 < 0) return null;
+  const o = makeCanvas(x1 - x0 + 1, y1 - y0 + 1); o.getContext('2d').drawImage(c, -x0, -y0); return { c: o, x: x0, y: y0 };
+}
+async function openPsd(f) {
+  toast('PSD wird geladen …');
+  await loadScript('vendor/ag-psd.min.js');
+  let psd; try { psd = window.agPsd.readPsd(await f.arrayBuffer(), { skipThumbnail: true }); } catch (e) { console.warn(e); return toast('PSD konnte nicht gelesen werden'); }
+  const ri = psd.imageResources && psd.imageResources.resolutionInfo;
+  const dpi = ri && ri.horizontalResolution ? ri.horizontalResolution * (ri.horizontalResolutionUnit === 'PPCM' ? 2.54 : 1) : 72;
+  const mm = 25.4 / dpi, W = psd.width * mm, H = psd.height * mm;
+  const flat = []; let skipped = 0, effectsLost = 0; let base = null;
+  const gAngle = (psd.imageResources && psd.imageResources.globalAngle) ?? 120;
+  const BLENDS = ['multiply', 'screen', 'overlay', 'darken', 'lighten', 'color dodge', 'color burn', 'hard light', 'soft light', 'difference', 'exclusion', 'hue', 'saturation', 'color', 'luminosity'];
+  const walk = (list, op, hidden) => { for (const ch of list || []) {
+    const o = op * (ch.opacity ?? 1), hd = hidden || !!ch.hidden;
+    if (ch.children) { walk(ch.children, ch.blendMode === 'pass through' || !ch.blendMode ? o : o, hd); continue; }
+    if (!ch.canvas || !ch.canvas.width) { skipped++; continue; }
+    let cv = ch.canvas;
+    // Ebenenmaske anwenden
+    if (ch.mask && ch.mask.canvas && !ch.mask.disabled) cv = applyPsdMask(cv, ch.left || 0, ch.top || 0, ch.mask);
+    // Schnittmaske: auf die darunterliegende Grundebene begrenzen
+    if (ch.clipping && base) cv = clipTo(cv, ch.left || 0, ch.top || 0, base);
+    const L = newLayer({ name: ch.name || 'Ebene', img: cv, x: (ch.left || 0) * mm, y: (ch.top || 0) * mm, w: cv.width * mm, h: cv.height * mm, opacity: o * (ch.fillOpacity ?? 1), visible: !hd });
+    const bm = (ch.blendMode || 'normal'); if (BLENDS.includes(bm)) L.blend = bm.replace(' ', '-'); else if (bm !== 'normal') L.psdBlend = bm;
+    const ds = ch.effects && ch.effects.dropShadow && ch.effects.dropShadow.find(x => x.enabled !== false);
+    if (ds && !ch.effects.disabled) {
+      const a = ((ds.useGlobalLight ? gAngle : ds.angle) ?? 120) * Math.PI / 180, dist = (ds.distance && ds.distance.value || 0) * mm, size = (ds.size && ds.size.value || 0) * mm;
+      const c = ds.color || { r: 0, g: 0, b: 0 }, hx = v => Math.round(v || 0).toString(16).padStart(2, '0');
+      L.shadow = { on: true, dx: -Math.cos(a) * dist, dy: Math.sin(a) * dist, blur: size, opacity: ds.opacity ?? 0.75, color: '#' + hx(c.r) + hx(c.g) + hx(c.b) };
+    }
+    if (ch.effects && Object.keys(ch.effects).some(k => !['dropShadow', 'scale', 'disabled'].includes(k))) effectsLost++;
+    if (!ch.clipping) base = { cv, left: ch.left || 0, top: ch.top || 0 };
+    flat.push(L);
+  } };
+  walk(psd.children, 1, false);
+  let bg;
+  const first = flat[0];
+  if (first && /^(hintergrund|background)$/i.test(first.name) && Math.abs(first.w - W) < mm && Math.abs(first.h - H) < mm) { flat.shift(); bg = { ...first, type: 'bg', locked: true, x: 0, y: 0 }; }
+  else if (!flat.length && psd.canvas) bg = newLayer({ type: 'bg', name: 'Hintergrund', img: psd.canvas, w: W, h: H, locked: true });
+  else bg = newLayer({ type: 'bg', name: 'Hintergrund (leer)', img: makeCanvas(2, 2), w: W, h: H, locked: true, emptyBg: true, visible: true });
+  if (bg.emptyBg) { const t = makeCanvas(2, 2); bg.img = t; }
+  const p = { w: W, h: H, res: 1 / mm, layers: [bg, ...flat] };
+  addDoc(newDoc(f.name.replace(/\.psd$/i, ''), 'PSD', [p]));
+  const d = doc(); d.psdMode = psd.colorMode ?? 3; d.psdBits = psd.bitsPerChannel || 8; d.colorSpace = 'original';
+  const notes = []; if (skipped) notes.push(`${skipped} Einstellungsebenen ausgelassen`); if (effectsLost) notes.push(`Effekte außer Schlagschatten bei ${effectsLost} Ebenen nicht übernommen`);
+  if (d.psdMode !== 3) notes.push(`${MODE_NAMES[d.psdMode] || 'Sonderfarbraum'} wird beim Bearbeiten als RGB angezeigt`);
+  toast(`PSD geöffnet: ${flat.length + (bg.emptyBg ? 0 : 1)} Ebenen` + (notes.length ? ' – ' + notes.join(', ') : ''));
+  renderAll();
+}
+
+// ---------- Öffnen und Speichern (direkt in die Datei, wo der Browser es erlaubt) ----------
+const canPick = 'showOpenFilePicker' in window && 'showSaveFilePicker' in window;
+const TYPES = {
+  pdf: { description: 'PDF', accept: { 'application/pdf': ['.pdf'] } },
+  psd: { description: 'Photoshop (PSD)', accept: { 'image/vnd.adobe.photoshop': ['.psd'] } },
+  jpg: { description: 'JPEG', accept: { 'image/jpeg': ['.jpg', '.jpeg'] } },
+  png: { description: 'PNG', accept: { 'image/png': ['.png'] } },
 };
+async function openDialog() {
+  if (!canPick) return $('#file').click();
+  let hs; try { hs = await window.showOpenFilePicker({ multiple: true, types: [{ description: 'PDF, PSD, Bilder', accept: { 'application/pdf': ['.pdf'], 'image/vnd.adobe.photoshop': ['.psd'], 'image/*': ['.jpg', '.jpeg', '.png', '.webp', '.heic', '.gif'] } }] }); } catch (e) { return; }
+  for (const h of hs) await openFile(await h.getFile(), h);
+}
+async function writeHandle(h, blob) {
+  if (h.queryPermission && (await h.queryPermission({ mode: 'readwrite' })) !== 'granted' && (await h.requestPermission({ mode: 'readwrite' })) !== 'granted') throw new Error('keine Schreibrechte');
+  const w = await h.createWritable(); await w.write(blob); await w.close();
+}
+async function saveAs(blob, name, fmt) {
+  if (canPick) {
+    let h; try { h = await window.showSaveFilePicker({ suggestedName: name, types: [TYPES[fmt]] }); } catch (e) { return null; }
+    await writeHandle(h, blob); toast(`Gespeichert: ${h.name}`); return h;
+  }
+  download(blob, name); return null;
+}
+function fmtOf(d) { return { PSD: 'psd', PDF: 'pdf', JPG: 'jpg', PNG: 'png' }[d.kind] || (d.kind === 'A4' ? 'pdf' : 'png'); }
+async function buildFor(d, fmt) {
+  if (fmt === 'pdf') return buildPdf(d);
+  if (fmt === 'psd') return buildPsd(d);
+  return buildImage(d, page(), fmt === 'jpg' ? 'image/jpeg' : 'image/png');
+}
+async function exportAs(fmt) {
+  const d = doc(); if (!d) return;
+  toast({ pdf: 'PDF wird erstellt – Ebenen werden zusammengefügt …', psd: 'PSD wird erstellt – Ebenen bleiben erhalten …', jpg: 'JPEG wird erstellt …', png: 'PNG wird erstellt …' }[fmt]);
+  if ((fmt === 'jpg' || fmt === 'png') && d.pages.length > 1) { // jede Seite als eigene Datei
+    for (let i = 0; i < d.pages.length; i++) download(await buildImage(d, d.pages[i], fmt === 'jpg' ? 'image/jpeg' : 'image/png'), `${d.name} Seite ${i + 1}.${fmt}`);
+    return toast(`${d.pages.length} Seiten als ${fmt.toUpperCase()} gespeichert`);
+  }
+  if (fmt === 'psd' && d.pages.length > 1) toast(`PSD enthält Seite ${d.pageIdx + 1} (PSD kennt nur eine Seite)`);
+  const blob = await buildFor(d, fmt);
+  const name = `${d.name}${fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''}.${fmt}`;
+  await saveAs(blob, name, fmt);
+}
+async function save() {
+  const d = doc(); if (!d) return;
+  const fmt = fmtOf(d);
+  if (d.handle && canPick) {
+    if (fmt === 'pdf' && !d.pdfOverwriteOk) return askConfirm('Original-PDF überschreiben? Alle Ebenen werden fest eingerechnet, das lässt sich in der Datei nicht rückgängig machen.', 'Überschreiben', async () => { d.pdfOverwriteOk = true; await save(); }, 'Als Kopie', () => exportAs('pdf'));
+    toast('Speichere …');
+    try { await writeHandle(d.handle, await buildFor(d, fmt)); toast(`Gespeichert in „${d.handle.name}“`); d.saved = true; }
+    catch (e) { console.warn(e); toast('Speichern nicht erlaubt – bitte „Speichern unter“'); }
+    return;
+  }
+  const h = await (async () => { const blob = await buildFor(d, fmt); return saveAs(blob, `${d.name}${fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''}.${fmt}`, fmt); })();
+  if (h) d.handle = h;
+  if (!canPick) toast('Datei geladen – Safari speichert in „Downloads“');
+}
+function askConfirm(text, okLabel, ok, altLabel, alt) {
+  const el = $('#confirm'); el.querySelector('.t').textContent = text;
+  const [b1, b2, b3] = el.querySelectorAll('button'); b1.textContent = okLabel; b2.textContent = altLabel;
+  const close = () => el.classList.remove('show');
+  b1.onclick = () => { close(); ok(); }; b2.onclick = () => { close(); alt(); }; b3.onclick = close;
+  el.classList.add('show');
+}
+$('#btnSave').onclick = () => save();
+$('#btnPdf').onclick = () => exportAs('pdf');
+$('#btnPsd').onclick = () => exportAs('psd');
+$('#btnJpg').onclick = () => exportAs('jpg');
+$('#btnPng').onclick = () => exportAs('png');
 
 // ---------- Tastatur ----------
 window.addEventListener('keydown', e => {
@@ -760,6 +924,8 @@ window.addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
+  if (mod && k === 's') { e.preventDefault(); e.shiftKey ? exportAs(fmtOf(doc())) : save(); return; }
+  if (mod && k === 'o') { e.preventDefault(); openDialog(); return; }
   if (mod && k === 'c') { e.preventDefault(); copy(); return; }
   if (mod && k === 'x') { e.preventDefault(); cutToClipboard(); return; }
   if (mod && k === 'a') { e.preventDefault(); selectAll(); return; }
