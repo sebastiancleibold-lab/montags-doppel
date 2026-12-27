@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1f2227">
 <meta name="robots" content="noindex">
-<meta name="bw-version" content="2026-12-27-3">
+<meta name="bw-version" content="2026-12-27-4">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Bildwerk · PDF- und Bild-Editor (Prototyp)</title>
-<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-27-3">
+<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-27-4">
 <style>
   :root{
     --bg:#1f2227; --bar:#2a2d33; --bar2:#33373e; --line:#3d424a; --text:#e6e8eb; --dim:#9aa1ab;
@@ -131,9 +131,11 @@
   #opRow{display:flex;align-items:center;gap:8px;padding:0 10px 8px}
   #opRow input[type=range]{flex:1;accent-color:var(--acc)}
   #opVal{width:46px;white-space:nowrap;text-align:right;color:var(--dim)}
-  #layers{flex:1;overflow:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);min-height:120px}
+  #layers{position:relative;flex:1;overflow:auto;border-top:1px solid var(--line);border-bottom:1px solid var(--line);min-height:120px}
   .ly{display:flex;align-items:center;gap:7px;padding:5px 8px;border-bottom:1px solid #30343a;cursor:pointer;touch-action:none}
   .ly.act{background:#35435a}
+  .ly.dragging{opacity:.45}
+  .dropline{position:absolute;left:4px;right:4px;height:3px;background:var(--acc);border-radius:2px;pointer-events:none;box-shadow:0 0 0 1px #0b1a33}
   .ly .eye,.ly .lock{border:none;background:none;padding:2px;width:22px;color:var(--dim);font-size:13px}
   .ly .eye.off{opacity:.3}
   .ly canvas{width:40px;height:30px;background:repeating-conic-gradient(#555 0 25%,#777 0 50%) 0 0/8px 8px;border:1px solid #555;flex:none;object-fit:contain}
@@ -348,7 +350,7 @@
 <canvas id="ghost"></canvas>
 <div id="toast"></div>
 <div id="tip"></div>
-<script src="app.js?v=2026-12-27-3"></script>
-<script src="tools.js?v=2026-12-27-3"></script>
+<script src="app.js?v=2026-12-27-4"></script>
+<script src="tools.js?v=2026-12-27-4"></script>
 </body>
 </html>

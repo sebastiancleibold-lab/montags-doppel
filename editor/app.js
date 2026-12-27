@@ -537,10 +537,25 @@ function renderPanel() {
     row.addEventListener('pointerdown', ev => {
       if (ev.target.closest('button')) return;
       p.active = L.id; renderAll();
-      const x0 = ev.clientX, y0 = ev.clientY;
-      const mv = e2 => { if (Math.hypot(e2.clientX - x0, e2.clientY - y0) > 8) { cleanup(); startGhost(e2, layerBitmap(L), L.w, L.h, L.name, L.type === 'bg' ? 1 : L.opacity, L.type === 'bg' ? null : { x: L.x, y: L.y, rot: L.rot }); } };
-      const cleanup = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', cleanup); };
-      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', cleanup);
+      // Ziehen innerhalb der Liste = Reihenfolge ändern, aus dem Panel heraus = in ein anderes Dokument ziehen
+      const x0 = ev.clientX, y0 = ev.clientY; let dragging = false, gap = -1, line = null;
+      const rowEl = list.querySelectorAll('.ly')[p.layers.length - 1 - p.layers.indexOf(L)];
+      const toGhost = e2 => { cleanup(); startGhost(e2, layerBitmap(L), L.w, L.h, L.name, L.type === 'bg' ? 1 : L.opacity, L.type === 'bg' ? null : { x: L.x, y: L.y, rot: L.rot }); };
+      const mv = e2 => {
+        if (!dragging && Math.hypot(e2.clientX - x0, e2.clientY - y0) <= 6) return;
+        dragging = true; const lr = list.getBoundingClientRect();
+        if (L.type === 'bg' || e2.clientX < lr.left - 12 || e2.clientY < lr.top - 40) return toGhost(e2);
+        const rows = [...list.querySelectorAll('.ly')], nBg = p.layers[0] && p.layers[0].type === 'bg' ? 1 : 0;
+        gap = rows.length - nBg; for (let i = 0; i < rows.length - nBg; i++) { const r = rows[i].getBoundingClientRect(); if (e2.clientY < r.top + r.height / 2) { gap = i; break; } }
+        if (!line) { line = document.createElement('div'); line.className = 'dropline'; list.appendChild(line); if (rowEl) rowEl.classList.add('dragging'); }
+        const ref = rows[Math.min(gap, rows.length - 1)].getBoundingClientRect();
+        line.style.top = ((gap < rows.length ? ref.top : ref.bottom) - lr.top + list.scrollTop - 1) + 'px';
+      };
+      const cleanup = () => { window.removeEventListener('pointermove', mv); window.removeEventListener('pointerup', up); if (line) line.remove(); if (rowEl) rowEl.classList.remove('dragging'); };
+      const up = () => { cleanup(); if (!dragging || gap < 0) return;
+        const disp = p.layers.slice().reverse(), from = disp.indexOf(L); let to = gap > from ? gap - 1 : gap; if (to === from) return;
+        commit(); disp.splice(from, 1); disp.splice(to, 0, L); p.layers = disp.reverse(); renderAll(); toast('Reihenfolge geändert'); };
+      window.addEventListener('pointermove', mv); window.addEventListener('pointerup', up);
     });
     list.appendChild(row);
   }
