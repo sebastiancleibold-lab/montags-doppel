@@ -402,7 +402,8 @@ function updateCursor(pt, m) {
   else if (state.tool === 'text') c = 'text';
   else if (state.tool === 'replace') c = hoverText ? 'pointer' : 'default';
   else if (state.tool === 'select' || state.tool === 'ellipse') c = inSelection(page(), m) ? 'grab' : 'crosshair';
-  else if (state.tool === 'wand' || state.tool === 'pick') c = 'crosshair';
+  else if (state.tool === 'pick') c = window.PIPETTE_CURSOR || 'crosshair';
+  else if (state.tool === 'wand') c = 'crosshair';
   else {
     const L = activeLayer();
     if (L && L.type !== 'bg') {

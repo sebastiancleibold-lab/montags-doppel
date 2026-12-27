@@ -669,4 +669,82 @@ EXT_TOOLS.bucket = {
   },
 };
 
+// ---------- Pipette als Mauszeiger (Spitze unten links = Messpunkt) ----------
+{ const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24"><g fill="none" stroke-linecap="round" stroke-linejoin="round">
+<path d="M14.5 5.5l4 4M2.5 21.5l1.2-4.2 9.3-9.3 3 3-9.3 9.3z" stroke="#fff" stroke-width="3.6"/><path d="M15.5 4.5l2-2 4 4-2 2z" stroke="#fff" stroke-width="3.6"/>
+<path d="M14.5 5.5l4 4M2.5 21.5l1.2-4.2 9.3-9.3 3 3-9.3 9.3z" stroke="#111" stroke-width="1.6"/><path d="M15.5 4.5l2-2 4 4-2 2z" fill="#111" stroke="#111" stroke-width="1.6"/></g></svg>`;
+  window.PIPETTE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(svg)}") 2 22, crosshair`; }
+
+// ---------- Navigator ----------
+const navCv = $('#navCv'); let navThumb = null, navKey = '', navT = 0, navGeo = null;
+const ZMIN = 0.2, ZMAX = 60, PX_MM = 96 / 25.4;
+function navLayout() {
+  const p = page(), W = navCv.clientWidth, H = navCv.clientHeight; if (!p || !W) return null;
+  const k = Math.min((W - 12) / p.w, (H - 12) / p.h); return { W, H, k, ox: (W - p.w * k) / 2, oy: (H - p.h * k) / 2 };
+}
+function navRenderThumb(g) {
+  const p = page(), dprN = devicePixelRatio || 1, c = makeCanvas(g.W * dprN, g.H * dprN), x = c.getContext('2d');
+  x.setTransform(g.k * dprN, 0, 0, g.k * dprN, g.ox * dprN, g.oy * dprN);
+  x.fillStyle = '#fff'; x.fillRect(0, 0, p.w, p.h); x.save(); x.beginPath(); x.rect(0, 0, p.w, p.h); x.clip();
+  for (const L of p.layers) drawLayer(x, L); x.restore(); return c;
+}
+function drawNav() {
+  const d = doc(), p = page(), dprN = devicePixelRatio || 1;
+  if (!navCv.clientWidth) return;
+  if (navCv.width !== Math.round(navCv.clientWidth * dprN) || navCv.height !== Math.round(navCv.clientHeight * dprN)) { navCv.width = Math.round(navCv.clientWidth * dprN); navCv.height = Math.round(navCv.clientHeight * dprN); navKey = ''; }
+  const g = navCv.getContext('2d'); g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, navCv.width, navCv.height);
+  if (!d || !p) return;
+  const geo = navGeo = navLayout(); if (!geo) return;
+  const key = d.id + ':' + d.pageIdx + ':' + p.w + 'x' + p.h + ':' + navCv.width;
+  const now = performance.now();
+  if (!navThumb || key !== navKey || (now - navT > 250)) { navThumb = navRenderThumb(geo); navKey = key; navT = now; }
+  else { clearTimeout(drawNav.t); drawNav.t = setTimeout(() => { navT = 0; drawNav(); }, 260); }
+  g.drawImage(navThumb, 0, 0);
+  // sichtbarer Bereich (rot)
+  const x0 = -d.panX / d.zoom, y0 = -d.panY / d.zoom, w = VW / d.zoom, h = VH / d.zoom;
+  g.setTransform(dprN, 0, 0, dprN, 0, 0);
+  const rx = geo.ox + x0 * geo.k, ry = geo.oy + y0 * geo.k, rw = w * geo.k, rh = h * geo.k;
+  g.save(); g.beginPath(); g.rect(0, 0, geo.W, geo.H); g.clip();
+  g.fillStyle = 'rgba(0,0,0,.28)'; g.beginPath(); g.rect(0, 0, geo.W, geo.H); g.rect(rx, ry, rw, rh); g.fill('evenodd');
+  g.strokeStyle = '#ff2a2a'; g.lineWidth = 2; g.strokeRect(rx, ry, rw, rh); g.restore();
+  // Zoom-Anzeige
+  const pct = d.zoom / PX_MM * 100;
+  if (document.activeElement !== $('#navPct')) $('#navPct').value = pct < 10 ? pct.toFixed(1).replace('.', ',') : Math.round(pct);
+  $('#navRange').value = Math.round(Math.log(d.zoom / ZMIN) / Math.log(ZMAX / ZMIN) * 1000);
+}
+{ const orig = renderStage; renderStage = function () { orig(); drawNav(); }; }
+function setZoomAbs(z) { const d = doc(); if (!d) return; zoomAt(clamp(z, ZMIN, ZMAX) / d.zoom, VW / 2, VH / 2); }
+$('#navRange').addEventListener('input', e => setZoomAbs(ZMIN * Math.pow(ZMAX / ZMIN, e.target.value / 1000)));
+$('#navIn').onclick = () => zoomAt(1.25, VW / 2, VH / 2);
+$('#navOut').onclick = () => zoomAt(0.8, VW / 2, VH / 2);
+$('#navPct').addEventListener('change', e => { const v = parseFloat(String(e.target.value).replace(',', '.')); if (v > 0) setZoomAbs(v / 100 * PX_MM); e.target.blur(); });
+$('#navPct').addEventListener('keydown', e => { if (e.key === 'Enter') e.target.blur(); });
+navCv.addEventListener('pointerdown', e => {
+  const d = doc(); if (!d || !navGeo) return; navCv.setPointerCapture(e.pointerId);
+  const r = navCv.getBoundingClientRect(), x0 = -d.panX / d.zoom, y0 = -d.panY / d.zoom, w = VW / d.zoom, h = VH / d.zoom;
+  const toMm = ev => ({ x: (ev.clientX - r.left - navGeo.ox) / navGeo.k, y: (ev.clientY - r.top - navGeo.oy) / navGeo.k });
+  const m0 = toMm(e), inside = m0.x >= x0 && m0.x <= x0 + w && m0.y >= y0 && m0.y <= y0 + h;
+  const off = inside ? { x: m0.x - (x0 + w / 2), y: m0.y - (y0 + h / 2) } : { x: 0, y: 0 };
+  const go = ev => { const m = toMm(ev); d.panX = VW / 2 - (m.x - off.x) * d.zoom; d.panY = VH / 2 - (m.y - off.y) * d.zoom; redraw(); };
+  go(e); navCv.onpointermove = go; navCv.onpointerup = () => { navCv.onpointermove = null; };
+});
+navCv.addEventListener('wheel', e => { e.preventDefault(); zoomAt(Math.exp(-e.deltaY * 0.01), VW / 2, VH / 2); }, { passive: false });
+new ResizeObserver(() => { navKey = ''; redraw(); }).observe(navCv);
+
+$('#lyPlus').onclick = () => newEmptyLayer();
+
+// ---------- Neue Version erkennen ----------
+// GitHub Pages hält Dateien bis zu 10 Minuten im Browser-Cache. Bildwerk fragt die aktuelle Fassung ohne Cache ab und lädt bei Bedarf neu.
+const BW_VERSION = (document.querySelector('meta[name=bw-version]') || {}).content || '';
+async function checkUpdate(atStart) {
+  if (!BW_VERSION || location.protocol === 'file:') return;
+  let txt; try { txt = await (await fetch(location.pathname, { cache: 'reload' })).text(); } catch (e) { return; }
+  const m = txt.match(/name="bw-version" content="([^"]+)"/); if (!m || m[1] === BW_VERSION) return;
+  const once = 'bw-reload-' + m[1];
+  if (atStart && !state.docs.some(d => !d.demo || d.dirty)) { if (sessionStorage.getItem(once)) return; sessionStorage.setItem(once, '1'); location.reload(); return; }
+  askConfirm('Eine neue Version von Bildwerk ist da. Jetzt laden? Dein Arbeitsstand wird vorher gesichert.', 'Neu laden', async () => { await autosave(); location.reload(); }, 'Später', () => {});
+}
+setTimeout(() => checkUpdate(true), 300);
+document.addEventListener('visibilitychange', () => { if (!document.hidden) checkUpdate(false); });
+
 window.__bw2 = { serializeProject, loadProject, applyCrop, openAdjust, closeAdjust, encodeJpeg, targetSpace, get cropRect() { return cropRect; }, set cropRect(v) { cropRect = v; } };
