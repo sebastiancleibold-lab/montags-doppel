@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1f2227">
 <meta name="robots" content="noindex">
-<meta name="bw-version" content="2026-12-28-2">
+<meta name="bw-version" content="2026-12-28-3">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Bildwerk · PDF- und Bild-Editor (Prototyp)</title>
-<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-28-2">
+<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-28-3">
 <style>
   :root{
     --bg:#1f2227; --bar:#2a2d33; --bar2:#33373e; --line:#3d424a; --text:#e6e8eb; --dim:#9aa1ab;
@@ -67,6 +67,9 @@
   #toolopts.show{display:flex}
   #confirm{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:none;flex-wrap:wrap;gap:8px;align-items:center;max-width:440px;background:#2a2d33;border:1px solid var(--line);padding:14px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.6);z-index:20}
   #confirm.show{display:flex}
+  #nameDlg{position:absolute;left:50%;top:40%;transform:translate(-50%,-50%);display:none;flex-wrap:wrap;gap:8px;align-items:center;width:420px;background:#2a2d33;border:1px solid var(--line);padding:14px;border-radius:12px;box-shadow:0 10px 40px rgba(0,0,0,.6);z-index:21}
+  #nameDlg.show{display:flex} #nameDlg .t{flex-basis:100%;font-weight:600}
+  #nameDlg .row{flex-basis:100%;display:flex;align-items:center;gap:6px;margin-bottom:4px} #nameDlg input{flex:1;min-width:0} #nameDlg .ext{color:var(--dim)}
   #confirm .t{flex-basis:100%;margin-bottom:4px}
   #top .exp{color:var(--dim);font-size:12px;margin-left:4px}
   .inlineEdit{position:absolute;display:none;z-index:6;margin:0;padding:0 2px;border:none;outline:1.5px dashed var(--acc);outline-offset:1px;background:transparent;
@@ -208,6 +211,7 @@
     <button id="btnAdjust" title="Korrekturen (Cmd+L) – Tonwert mit Histogramm, Helligkeit/Kontrast, Schwarzweiß">Korrekturen</button>
     <div class="sep"></div>
     <button id="btnSave" title="Speichern (Cmd+S) – im Format der geöffneten Datei">Speichern</button>
+    <button id="btnSaveAs" title="Speichern unter (Shift+Cmd+S) – neuer Dateiname, Original bleibt unverändert">Speichern unter</button>
     <button id="btnProject" title="Arbeitsstand speichern (Alt+Cmd+S) – alle Tabs mit Ebenen als .bildwerk-Datei, später weiterarbeiten">Arbeitsstand</button>
     <span class="exp">Export:</span>
     <button id="btnPdf" title="Als PDF (alle Ebenen fest zusammengefügt)">PDF</button>
@@ -303,6 +307,7 @@
           </div>
           <div class="arow end"><label><input id="adjPrev" type="checkbox" checked> Vorschau</label><span class="grow"></span><button id="adjCancel">Abbrechen</button><button id="adjOk" class="on">OK</button></div>
         </div>
+        <div id="nameDlg"><span class="t">Speichern unter</span><span class="row"><input spellcheck="false"><span class="ext"></span></span><button class="ok on">Speichern</button><button class="no">Abbrechen</button></div>
         <div id="confirm"><span class="t"></span><button class="on"></button><button></button><button>✕</button></div>
         <div id="selbar">
           <button id="selLayer" title="Kopie der Auswahl als neue Ebene (Cmd+J)">Als Ebene</button>
@@ -352,7 +357,7 @@
 <canvas id="ghost"></canvas>
 <div id="toast"></div>
 <div id="tip"></div>
-<script src="app.js?v=2026-12-28-2"></script>
-<script src="tools.js?v=2026-12-28-2"></script>
+<script src="app.js?v=2026-12-28-3"></script>
+<script src="tools.js?v=2026-12-28-3"></script>
 </body>
 </html>
