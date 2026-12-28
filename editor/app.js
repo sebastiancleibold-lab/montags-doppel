@@ -72,6 +72,8 @@ function measureText(L) { const c = measureText.c || (measureText.c = makeCanvas
 
 function drawLayer(ctx, L) {
   if (!L.visible) return;
+  if (L.cover) { const c = L.cover; ctx.save(); ctx.fillStyle = c.color; ctx.fillRect(c.x, c.y, c.w, c.h); ctx.restore(); }
+  if (L.editing) return; // wird gerade direkt auf der Seite bearbeitet (Eingabefeld zeigt den Text)
   ctx.save();
   ctx.globalAlpha = L.opacity;
   if (L.blend && L.blend !== 'normal') ctx.globalCompositeOperation = L.blend;
@@ -270,7 +272,7 @@ stage.addEventListener('pointerdown', e => {
   if (tool === 'text') {
     commit(); const L = newLayer({ type: 'text', name: 'Text', text: 'Text', size: 6, color: state.fg, font: "'BW Arimo'", x: m.x, y: m.y - 4 });
     measureText(L); L.tw = L.w; p.layers.push(L); p.active = L.id; setTool('move'); renderAll();
-    setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30); return;
+    startInlineEdit(L, { noCommit: true }); return;
   }
   if (tool === 'pick') { pickColor(m, e.altKey); return; }
   const op = e.shiftKey ? 'add' : e.altKey ? 'sub' : 'new';
@@ -442,7 +444,7 @@ function selectionBitmap() { const p = page(), s = p.sel, res = pageRes(p); cons
 function layerBitmap(L) {
   if (L.type === 'image' || L.type === 'bg') return L.img;
   const res = 12, c = makeCanvas(L.w * res, L.h * res), g = c.getContext('2d'); g.scale(res, res);
-  drawLayer(g, { ...L, x: 0, y: 0, rot: 0, opacity: 1 }); return c;
+  drawLayer(g, { ...L, x: 0, y: 0, rot: 0, opacity: 1, cover: null, editing: false }); return c;
 }
 function addImageLayer(img, w, h, name, x, y, opacity = 1) {
   const p = page(); commit();
@@ -610,7 +612,7 @@ function renderPropsInner(force, L, el) {
   if (L.type === 'text') {
     $('#pText').value = L.text; $('#pCol').value = L.color;
     $('#pText').addEventListener('focus', () => commit());
-    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; if (L.origFont && L.font === L.origFont && !covers(L.origFamily, L.text, L)) { L.font = L.subFont; L.fontLabel = L.subLabel; L.bold = L.subBold; L.italic = L.subItalic; toast(`Zeichen fehlt in der Originalschrift – ${L.subLabel} übernimmt`); const fs = $('#pFont'); if (fs) fs.value = L.font; } const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
+    $('#pText').addEventListener('input', e => { setLayerText(L, e.target.value); redraw(); renderPanelLight(); });
     $('#pCol').addEventListener('input', e => { L.color = e.target.value; redraw(); });
     $('#pSize').value = fmt(L.size * MM_PT);
     const refit = () => { const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; redraw(); };
@@ -1121,26 +1123,25 @@ function replaceText(p, t) {
   const origFamily = info.loaded && covers(info.loaded, t.str, info) ? info.loaded : null; // pdf.js-Schrift nutzbar?
   // 1) Abdeckung über dem alten Text
   const padX = t.size * 0.08, padY = t.size * 0.06;
-  const cov = makeCanvas(4, 4), cg = cov.getContext('2d'); cg.fillStyle = col.bg; cg.fillRect(0, 0, 4, 4);
-  const C = newLayer({ name: `Abdeckung „${t.str.slice(0, 18)}“`, img: cov, x: t.x - padX, y: t.top - padY, w: t.w + 2 * padX, h: t.bottom - t.top + 2 * padY, locked: true });
+  const cover = { x: t.x - padX, y: t.top - padY, w: t.w + 2 * padX, h: t.bottom - t.top + 2 * padY, color: col.bg }; // bleibt an der alten Stelle, auch wenn der Text verschoben wird
   // 2) neue Textebene mit gleicher Schrift, Größe, Farbe und Grundlinie
   const L = newLayer({ type: 'text', name: t.str.slice(0, 24), text: t.str, size: t.size, color: col.fg, bold: info.bold, italic: info.italic,
     font: origFamily ? `"${origFamily}", ${info.sub.fam}` : info.sub.fam, origFont: origFamily ? `"${origFamily}", ${info.sub.fam}` : null, origFamily, origName: info.raw,
-    subFont: info.sub.fam, subLabel: info.sub.label, subBold: info.bold, subItalic: info.italic, x: t.x, y: t.base - t.size * 0.95 });
+    subFont: info.sub.fam, subLabel: info.sub.label, subBold: info.bold, subItalic: info.italic, x: t.x, y: t.base - t.size * 0.95, cover });
   L.fontInfo = `Erkannt: ${info.raw}${origFamily ? ' (Originalschrift)' : ` → ${info.sub.label}`}`;
   // Fett/Kursiv steckt bei Originalschriften schon in der Datei
   if (origFamily) { L.bold = false; L.italic = false; }
   measureText(L); L.tw = L.w;
-  p.layers.push(C, L); p.active = L.id;
+  p.layers.push(L); p.active = L.id;
   p.textItems = p.textItems.filter(x => x !== t); hoverText = null;
   document.fonts.load(textFont(L)).then(() => { measureText(L); L.tw = L.w; redraw(); });
   renderAll();
-  if ($('#panel').classList.contains('open') || window.innerWidth > 820) setTimeout(() => { const i = $('#pText'); if (i) { i.focus(); i.select(); } }, 30);
-  toast(origFamily ? `Schrift ${info.raw} übernommen – neuen Text eintippen` : `${info.raw} → ${info.sub.label} – neuen Text eintippen`);
+  startInlineEdit(L, { noCommit: true });
+  toast(origFamily ? `Schrift ${info.raw} übernommen – direkt lostippen, Enter übernimmt` : `${info.raw} → ${info.sub.label} – direkt lostippen, Enter übernimmt`);
 }
 
 
-function editTextField() { setTimeout(() => { const i = $('#pText'); if (i) { if (window.innerWidth <= 820) $('#panel').classList.add('open'); i.focus(); i.select(); } }, 30); }
+function editTextField() { const L = activeLayer(); if (L && L.type === 'text') startInlineEdit(L); }
 // Doppelklick auf eine Textebene: Text direkt bearbeiten
 stage.addEventListener('dblclick', e => { const d = doc(); if (!d) return; const { sx, sy } = stagePt(e), m = screenToMm(sx, sy), L = hitLayer(m.x, m.y);
   if (L && L.type === 'text') { page().active = L.id; if (!['move', 'replace', 'text'].includes(state.tool)) state.tool = 'move'; renderAll(); editTextField(); } });

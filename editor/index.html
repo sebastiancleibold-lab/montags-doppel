@@ -5,11 +5,11 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
 <meta name="theme-color" content="#1f2227">
 <meta name="robots" content="noindex">
-<meta name="bw-version" content="2026-12-28-1">
+<meta name="bw-version" content="2026-12-28-2">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
 <title>Bildwerk · PDF- und Bild-Editor (Prototyp)</title>
-<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-28-1">
+<link rel="stylesheet" href="fonts/fonts.css?v=2026-12-28-2">
 <style>
   :root{
     --bg:#1f2227; --bar:#2a2d33; --bar2:#33373e; --line:#3d424a; --text:#e6e8eb; --dim:#9aa1ab;
@@ -69,6 +69,8 @@
   #confirm.show{display:flex}
   #confirm .t{flex-basis:100%;margin-bottom:4px}
   #top .exp{color:var(--dim);font-size:12px;margin-left:4px}
+  .inlineEdit{position:absolute;display:none;z-index:6;margin:0;padding:0 2px;border:none;outline:1.5px dashed var(--acc);outline-offset:1px;background:transparent;
+    -webkit-user-select:text;user-select:text;caret-color:#ff2a6b;white-space:pre;overflow:visible;box-sizing:border-box}
   #toolopts .seg{display:flex;gap:0}
   #toolopts .seg button{border-radius:0;padding:3px 8px}
   #toolopts .seg button:first-child{border-radius:6px 0 0 6px}#toolopts .seg button:last-child{border-radius:0 6px 6px 0}
@@ -254,7 +256,7 @@
             <li>Tab <b>„Unterschrift-Foto“</b> öffnen, mit <b>Auswahl</b> einen Rahmen um die Unterschrift ziehen.</li>
             <li>In den Rahmen tippen und auf den Tab <b>„Mietvertrag“</b> ziehen, kurz halten, dann auf der Seite loslassen.</li>
             <li>Genauso lässt sich jede Ebene ziehen: mit <b>Verschieben</b> auf der Seite oder in der Ebenen-Liste greifen und auf einen anderen Tab ziehen. Lässt du direkt auf dem Tab los, landet sie dort an derselben Stelle.</li>
-            <li>Mit <b>Text ersetzen</b> (R) ein gelb markiertes Wort im Mietvertrag anklicken und neuen Text tippen, er erscheint in derselben Schrift.</li>
+            <li>Mit <b>Text ersetzen</b> (R) ein gelb markiertes Wort im Mietvertrag anklicken und direkt lostippen, der Text erscheint in derselben Schrift. Enter übernimmt, Doppelklick bearbeitet ihn später wieder.</li>
             <li>Auswählen mit <b>Rechteck</b>, <b>Ellipse</b> oder <b>Zauberstab</b>, dann <b>Ausschneiden</b>, Füllen oder ziehen. Rechts bei jeder Ebene: <b>Schlagschatten</b>.</li>
             <li>Rechts <b>„Weiß entfernen“</b> und Deckkraft einstellen, beim Verschieben rastet sie an Raster und Linien ein.</li>
             <li>Neu: <b>Pinsel</b> (B), <b>Radierer</b> (E), <b>Formen</b> (U), <b>Zuschneiden</b> (C), oben <b>Korrekturen</b> mit Tonwert und Histogramm, Füllmethode rechts. Fährst du mit der Maus über ein Symbol, steht dort, was es tut.</li>
@@ -350,7 +352,7 @@
 <canvas id="ghost"></canvas>
 <div id="toast"></div>
 <div id="tip"></div>
-<script src="app.js?v=2026-12-28-1"></script>
-<script src="tools.js?v=2026-12-28-1"></script>
+<script src="app.js?v=2026-12-28-2"></script>
+<script src="tools.js?v=2026-12-28-2"></script>
 </body>
 </html>
