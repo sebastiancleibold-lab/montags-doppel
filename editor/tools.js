@@ -243,7 +243,7 @@ function applyCrop() {
   if (r.x < 0.05 && r.y < 0.05 && Math.abs(r.w - p.w) < 0.1 && Math.abs(r.h - p.h) < 0.1) { toast('Rahmen kleiner ziehen'); return; }
   commit();
   p.layers = p.layers.map(L => {
-    if (L.type !== 'bg') return { ...L, x: L.x - r.x, y: L.y - r.y };
+    if (L.type !== 'bg') return { ...L, x: L.x - r.x, y: L.y - r.y, cover: L.cover ? { ...L.cover, x: L.cover.x - r.x, y: L.cover.y - r.y } : L.cover };
     if ((d.pdf && p.pdfPage) || L.emptyBg) return { ...L, x: L.x - r.x, y: L.y - r.y, cuts: (L.cuts || []).map(c => ({ ...c, ox: (c.ox || 0) - r.x, oy: (c.oy || 0) - r.y })) };
     const k = L.img.width / L.w, c = makeCanvas(r.w * k, r.h * k); c.getContext('2d').drawImage(L.img, -(r.x - L.x) * k, -(r.y - L.y) * k);
     return { ...L, img: c, x: 0, y: 0, w: r.w, h: r.h, orig: null };
@@ -787,5 +787,48 @@ pickColor = function (m, toBg) {
   if (L && L.type === 'text') { commit(); L.color = hex; renderProps(true); redraw(); toast(`Farbe ${hex} – auf Text übertragen`); }
   else toast(`Farbe ${hex} aufgenommen`);
 };
+
+// ---------- Text direkt auf der Seite bearbeiten ----------
+// Ein Eingabefeld liegt genau über der Textebene (gleiche Schrift, Größe, Farbe, Drehung). Enter oder Klick daneben übernimmt, Esc bricht ab.
+function setLayerText(L, text) {
+  const cx = L.x; L.text = text;
+  if (L.origFont && L.font === L.origFont && !covers(L.origFamily, L.text, L)) {
+    L.font = L.subFont; L.fontLabel = L.subLabel; L.bold = L.subBold; L.italic = L.subItalic;
+    toast(`Zeichen fehlt in der Originalschrift – ${L.subLabel} übernimmt`); const fs = $('#pFont'); if (fs) fs.value = L.font;
+  }
+  const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.x = cx; L.name = L.text.slice(0, 24) || 'Text';
+}
+const inEl = document.createElement('input'); inEl.className = 'inlineEdit'; inEl.spellcheck = false; inEl.autocomplete = 'off'; $('#stageWrap').appendChild(inEl);
+let inl = null;
+function startInlineEdit(L, o = {}) {
+  finishInline(true); const d = doc(); if (!d || !L) return;
+  if (!o.noCommit) commit();
+  inl = { L, d, p: page(), orig: L.text, committed: !o.noCommit };
+  L.editing = true; inEl.value = L.text; inEl.style.display = 'block'; positionInline();
+  redraw();
+  // erst nach dem Mausklick fokussieren, sonst nimmt der Browser den Fokus gleich wieder weg
+  const f = () => { if (inl && inl.L === L && document.activeElement !== inEl) { inEl.focus(); inEl.select(); } };
+  setTimeout(f, 0); setTimeout(f, 60); window.addEventListener('pointerup', () => setTimeout(f, 0), { once: true });
+}
+function positionInline() {
+  if (!inl) return; const { L, d } = inl; if (doc() !== d || page() !== inl.p) return finishInline(true);
+  const z = d.zoom, sx = L.w / Math.max(0.01, L.tw || L.w), W0 = (L.tw || L.w) * z, H = L.h * z;
+  const cx = d.panX + (L.x + L.w / 2) * z, cy = d.panY + (L.y + L.h / 2) * z;
+  Object.assign(inEl.style, { left: (cx - W0 / 2 - 2) + 'px', top: (cy - H / 2) + 'px', width: (W0 + 4 + L.size * z * 0.6) + 'px', height: H + 'px', lineHeight: H + 'px',
+    font: `${L.italic ? 'italic ' : ''}${L.bold ? '700 ' : ''}${L.size * z}px ${L.font || 'Helvetica, Arial, sans-serif'}`, color: L.color,
+    transform: `rotate(${L.rot}deg) scaleX(${sx})`, transformOrigin: `${W0 / 2 + 2}px 50%`, opacity: L.opacity });
+}
+function finishInline(ok) {
+  if (!inl) return; const { L, d, orig, committed } = inl; inl = null; L.editing = false; inEl.style.display = 'none';
+  if (!ok) setLayerText(L, orig);
+  if (committed && L.text === orig && d.hist.length) d.hist.pop();
+  if (document.activeElement === inEl) inEl.blur();
+  renderAll();
+}
+inEl.addEventListener('input', () => { if (!inl) return; setLayerText(inl.L, inEl.value); positionInline(); renderPanelLight(); const pt = $('#pText'); if (pt) pt.value = inEl.value; redraw(); });
+inEl.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); finishInline(true); } else if (e.key === 'Escape') { e.preventDefault(); finishInline(false); } });
+inEl.addEventListener('blur', () => setTimeout(() => { if (inl && document.activeElement !== inEl) finishInline(true); }, 0));
+inEl.addEventListener('pointerdown', e => e.stopPropagation());
+{ const orig = renderStage; renderStage = function () { orig(); positionInline(); }; }
 
 window.__bw2 = { serializeProject, loadProject, applyCrop, openAdjust, closeAdjust, encodeJpeg, targetSpace, get cropRect() { return cropRect; }, set cropRect(v) { cropRect = v; } };
