@@ -263,7 +263,8 @@ stage.addEventListener('pointerdown', e => {
   if (EXT_TOOLS[tool]) { const r = EXT_TOOLS[tool].down(e, m, p, { sx, sy }); drag = r ? { kind: 'ext', ...r } : null; return; }
   if (tool === 'replace') {
     const t = textAt(m.x, m.y);
-    if (!t) { toast(p.textItems ? 'Hier ist kein Text – gelb markierte Stellen anklicken' : (p.pdfPage ? 'Text wird noch gelesen …' : 'Text ersetzen geht bei digitalen PDFs')); return; }
+    if (!t) { const hitT = hitLayer(m.x, m.y); if (hitT && hitT.type === 'text') { p.active = hitT.id; renderAll(); editTextField(); return; }
+      toast(p.textItems ? 'Hier ist kein Text – gelb markierte Stellen anklicken' : (p.pdfPage ? 'Text wird noch gelesen …' : 'Text ersetzen geht bei digitalen PDFs')); return; }
     replaceText(p, t); return;
   }
   if (tool === 'text') {
@@ -567,6 +568,11 @@ function renderPanel() {
 let propsFor = null;
 function renderProps(force) {
   const L = activeLayer(), el = $('#props');
+  const fa = document.activeElement, keep = force && fa && el.contains(fa) && fa.id && propsFor === (L && L.id) ? { id: fa.id, s: fa.selectionStart, e: fa.selectionEnd } : null;
+  if (keep) { renderPropsInner(force, L, el); const n = document.getElementById(keep.id); if (n) { n.focus(); try { if (keep.s != null) n.setSelectionRange(keep.s, keep.e); } catch (e) { } } return; }
+  renderPropsInner(force, L, el);
+}
+function renderPropsInner(force, L, el) {
   if (!force && propsFor === (L && L.id) && document.activeElement && el.contains(document.activeElement)) return;
   if (!force && propsFor === (L && L.id)) { // nur Werte aktualisieren
     for (const [k, v] of [['pX', L.x], ['pY', L.y], ['pW', L.w], ['pH', L.h], ['pR', L.rot]]) { const i = $('#' + k); if (i) i.value = fmt(v); }
@@ -604,7 +610,7 @@ function renderProps(force) {
   if (L.type === 'text') {
     $('#pText').value = L.text; $('#pCol').value = L.color;
     $('#pText').addEventListener('focus', () => commit());
-    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; if (L.origFont && L.font === L.origFont && !covers(L.origFamily, L.text, L)) { L.font = L.subFont; L.fontLabel = L.subLabel; L.bold = L.subBold; L.italic = L.subItalic; toast(`Zeichen fehlt in der Originalschrift – ${L.subLabel} übernimmt`); renderProps(true); } const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
+    $('#pText').addEventListener('input', e => { const cx = L.x; L.text = e.target.value; if (L.origFont && L.font === L.origFont && !covers(L.origFamily, L.text, L)) { L.font = L.subFont; L.fontLabel = L.subLabel; L.bold = L.subBold; L.italic = L.subItalic; toast(`Zeichen fehlt in der Originalschrift – ${L.subLabel} übernimmt`); const fs = $('#pFont'); if (fs) fs.value = L.font; } const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; L.h *= 1; L.x = cx; L.name = L.text.slice(0, 24) || 'Text'; redraw(); renderPanelLight(); });
     $('#pCol').addEventListener('input', e => { L.color = e.target.value; redraw(); });
     $('#pSize').value = fmt(L.size * MM_PT);
     const refit = () => { const k = L.w / (L.tw || L.w); measureText(L); L.tw = L.w; L.w *= k; redraw(); };
@@ -1133,6 +1139,11 @@ function replaceText(p, t) {
   toast(origFamily ? `Schrift ${info.raw} übernommen – neuen Text eintippen` : `${info.raw} → ${info.sub.label} – neuen Text eintippen`);
 }
 
+
+function editTextField() { setTimeout(() => { const i = $('#pText'); if (i) { if (window.innerWidth <= 820) $('#panel').classList.add('open'); i.focus(); i.select(); } }, 30); }
+// Doppelklick auf eine Textebene: Text direkt bearbeiten
+stage.addEventListener('dblclick', e => { const d = doc(); if (!d) return; const { sx, sy } = stagePt(e), m = screenToMm(sx, sy), L = hitLayer(m.x, m.y);
+  if (L && L.type === 'text') { page().active = L.id; if (!['move', 'replace', 'text'].includes(state.tool)) state.tool = 'move'; renderAll(); editTextField(); } });
 
 // ---------- Auswahl als Pixelmaske (Rechteck, Ellipse, Zauberstab) ----------
 // p.sel = { x,y,w,h (Begrenzung, mm), mask: Canvas über die ganze Seite, mres px/mm, feather mm, overlay }
