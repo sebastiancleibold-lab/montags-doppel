@@ -913,7 +913,28 @@ async function saveAs(blob, name, fmt) {
     let h; try { h = await window.showSaveFilePicker({ suggestedName: name, types: [TYPES[fmt]] }); } catch (e) { return null; }
     await writeHandle(h, blob); toast(`Gespeichert: ${h.name}`); return h;
   }
-  download(blob, name); return null;
+  const n = await askName(name, fmt); if (!n) return null;
+  download(blob, n); return { name: n, dl: true };
+}
+// Safari kann keinen Speichern-Dialog öffnen: Dateiname vorher abfragen, dann landet die Datei unter diesem Namen in „Downloads“
+function askName(name, fmt) {
+  return new Promise(res => {
+    const el = $('#nameDlg'), inp = el.querySelector('input'), ext = '.' + fmt;
+    el.querySelector('.ext').textContent = ext; inp.value = name.replace(/\.[a-z]+$/i, '');
+    const done = v => { el.classList.remove('show'); inp.onkeydown = null; res(v); };
+    el.querySelector('.ok').onclick = () => { const v = inp.value.trim().replace(/[\/:*?"<>|]/g, '-'); done(v ? v + ext : null); };
+    el.querySelector('.no').onclick = () => done(null);
+    inp.onkeydown = e => { e.stopPropagation(); if (e.key === 'Enter') el.querySelector('.ok').click(); if (e.key === 'Escape') done(null); };
+    el.classList.add('show'); setTimeout(() => { inp.focus(); inp.select(); }, 0);
+  });
+}
+async function saveAsDoc() {
+  const d = doc(); if (!d) return; const fmt = fmtOf(d);
+  if (fmt === 'psd' && d.pages.length > 1) toast(`PSD enthält Seite ${d.pageIdx + 1} (PSD kennt nur eine Seite)`);
+  const h = await saveAs(await buildFor(d, fmt), `${d.saveName || d.name}.${fmt}`, fmt); if (!h) return;
+  d.saveName = h.name.replace(/\.[a-z]+$/i, ''); d.name = d.saveName; d.saved = true;
+  if (h.dl) toast(`„${h.name}“ liegt in „Downloads“`); else { d.handle = h; d.pdfOverwriteOk = true; }
+  renderAll();
 }
 function fmtOf(d) { return { PSD: 'psd', PDF: 'pdf', JPG: 'jpg', PNG: 'png' }[d.kind] || (d.kind === 'A4' ? 'pdf' : 'png'); }
 async function buildFor(d, fmt) {
@@ -943,9 +964,9 @@ async function save() {
     catch (e) { console.warn(e); toast('Speichern nicht erlaubt – bitte „Speichern unter“'); }
     return;
   }
-  const h = await (async () => { const blob = await buildFor(d, fmt); return saveAs(blob, `${d.name}${fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''}.${fmt}`, fmt); })();
-  if (h) d.handle = h;
-  if (!canPick) toast('Datei geladen – Safari speichert in „Downloads“');
+  const h = await (async () => { const blob = await buildFor(d, fmt); return saveAs(blob, `${d.saveName || (d.name + (fmt === 'pdf' && d.kind === 'PDF' ? ' (bearbeitet)' : ''))}.${fmt}`, fmt); })();
+  if (h && !h.dl) d.handle = h;
+  if (h && h.dl) { d.saveName = h.name.replace(/\.[a-z]+$/i, ''); toast(`„${h.name}“ liegt in „Downloads“`); }
 }
 function askConfirm(text, okLabel, ok, altLabel, alt) {
   const el = $('#confirm'); el.querySelector('.t').textContent = text;
@@ -955,6 +976,7 @@ function askConfirm(text, okLabel, ok, altLabel, alt) {
   el.classList.add('show');
 }
 $('#btnSave').onclick = () => save();
+$('#btnSaveAs').onclick = () => saveAsDoc();
 $('#btnPdf').onclick = () => exportAs('pdf');
 $('#btnPsd').onclick = () => exportAs('psd');
 $('#btnJpg').onclick = () => exportAs('jpg');
@@ -967,7 +989,7 @@ window.addEventListener('keydown', e => {
   const mod = e.metaKey || e.ctrlKey, k = e.key.toLowerCase();
   if (mod && k === 'z') { e.preventDefault(); e.shiftKey ? redo() : undo(); return; }
   if (mod && k === 'y') { e.preventDefault(); redo(); return; }
-  if (mod && k === 's') { e.preventDefault(); e.shiftKey ? exportAs(fmtOf(doc())) : save(); return; }
+  if (mod && k === 's') { e.preventDefault(); e.shiftKey ? saveAsDoc() : save(); return; }
   if (mod && k === 'o') { e.preventDefault(); openDialog(); return; }
   if (mod && (k === 'backspace' || k === 'delete') && window.fillArea) { e.preventDefault(); fillArea(state.bgc); return; }
   if (mod && e.altKey && e.code === 'KeyN' && window.newEmptyLayer) { e.preventDefault(); newEmptyLayer(); return; }
