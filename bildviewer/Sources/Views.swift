@@ -152,7 +152,7 @@ final class GridView: NSView {
 }
 
 /// Zeigt ein Bild über die Grafikkarte; Zoomen und Schieben kosten dadurch keine Rechenzeit.
-final class CanvasView: NSView {
+class CanvasView: NSView {
     let pic = CALayer()
     override init(frame: NSRect) {
         super.init(frame: frame)
