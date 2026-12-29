@@ -403,7 +403,9 @@ final class ViewerView: CanvasView {
         var list = near
         if let c = current, c.isPDF {
             let n = pageCount
-            list = [c.at(page)] + [page + d, page + 2 * d, page - d].filter { $0 >= 0 && $0 < n }.map(c.at) + near.dropFirst()
+            list = [c.at(page)]
+            for p in [page + d, page + 2 * d, page - d] where p >= 0 && p < n { list.append(c.at(p)) }
+            list.append(contentsOf: near.dropFirst())
         }
         PictureStore.shared.want(list, full: needsFull)
     }
