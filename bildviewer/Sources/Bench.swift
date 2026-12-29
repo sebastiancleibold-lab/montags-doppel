@@ -170,7 +170,7 @@ final class Bench {
         _ = wait("Baum") { !m.tree.roots.contains { $0.bin } }
     }
     private func center(_ i: Int) -> CGPoint {
-        let r = m.grid.rect(i), w = m.grid.convert(NSPoint(x: r.midX, y: r.minY + 8 + m.grid.thumb / 2), to: nil)
+        let r = m.grid.rect(i), w = m.grid.convert(NSPoint(x: r.midX, y: r.minY + 8 + m.grid.tile / 2), to: nil)
         let s = m.window.convertPoint(toScreen: w)
         return CGPoint(x: s.x, y: NSScreen.screens[0].frame.height - s.y)
     }
@@ -289,6 +289,12 @@ final class Bench {
             _ = wait("PDF") { !m.grid.loading && !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
             for it in ui({ m.grid.items }) { check("PDF-Vorschau \(it.name)", (ThumbStore.shared.get(it)?.image != nil) != it.name.contains("gesperrt")) }
             shot("16-pdf-uebersicht")
+            let square = ui { m.grid.rect(0) }
+            ui { m.setTall(true) }
+            let up = ui { m.grid.rect(0) }
+            check("Hochformat-Kacheln: gleiche Breite, höher", up.width == square.width && up.height > square.height * 1.3)
+            shot("16b-pdf-hochformat")
+            ui { m.setTall(false) }
             let i = ui { m.grid.items.firstIndex { $0.name == "drei-seiten.pdf" }! }
             let a = now(); ui { m.openViewer(m.grid.items[i]) }; _ = wait("PDF groß") { m.viewer.isSharp }
             say("PDF groß nach \(Int(now() - a)) ms, " + ui { PictureStore.shared.get(m.viewer.shown!)!.info })

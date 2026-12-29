@@ -12,6 +12,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private let path = NSTextField(labelWithString: ""), status = NSTextField(labelWithString: ""), info = NSTextField(labelWithString: "")
     private let sortBox = NSPopUpButton(), size = NSSlider(), sub = NSButton(checkboxWithTitle: "Mit Unterordnern", target: nil, action: nil)
     private let moveButton = NSButton(title: "Verschieben …  V", target: nil, action: nil), deleteButton = NSButton(title: "Löschen  ⌘⌫", target: nil, action: nil)
+    private let shape: NSSegmentedControl = { let s = NSSegmentedControl(); s.segmentCount = 2; s.trackingMode = .selectOne; return s }()
     private(set) var picker: MovePicker?
     private(set) var folder = FileManager.default.homeDirectoryForCurrentUser
     private var listing = Listing()
@@ -73,11 +74,18 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         path.font = .systemFont(ofSize: 13, weight: .medium)
         path.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         path.setContentHuggingPriority(.init(1), for: .horizontal)
+        for (i, tall) in [false, true].enumerated() {
+            shape.setImage(Self.tileIcon(tall), forSegment: i)
+            shape.setToolTip(tall ? "Kacheln im Hochformat" : "Quadratische Kacheln", forSegment: i)
+        }
+        shape.selectedSegment = UserDefaults.standard.bool(forKey: "tall") ? 1 : 0
+        shape.target = self; shape.action = #selector(reshape)
+        grid.tall = shape.selectedSegment == 1
         let server = NSButton(title: "QNAP …", target: self, action: #selector(connect))
         server.bezelStyle = .texturedRounded; server.toolTip = "Mit einer Freigabe der QNAP verbinden (⌘K)"
         let bar = NSStackView(views: [
             button("chevron.left", "Zurück (⌘[)", #selector(goBack)), button("chevron.right", "Vorwärts (⌘])", #selector(goForth)),
-            button("arrow.up", "Übergeordneter Ordner (⌘↑)", #selector(goUp)), path, sub, sortBox, size,
+            button("arrow.up", "Übergeordneter Ordner (⌘↑)", #selector(goUp)), path, sub, sortBox, shape, size,
             server])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
 
@@ -514,6 +522,18 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     @objc func nextFolder() { flip(true) }
     @objc func prevFolder() { flip(false) }
     @objc func resort() { UserDefaults.standard.set(sortBox.selectedTag(), forKey: "sort"); deep ? go(folder) : apply(listing, select: grid.current?.name, open: nil) }
+    @objc func reshape() { grid.tall = shape.selectedSegment == 1; UserDefaults.standard.set(grid.tall, forKey: "tall") }
+    func setTall(_ t: Bool) { shape.selectedSegment = t ? 1 : 0; reshape() }
+    private static func tileIcon(_ tall: Bool) -> NSImage {
+        let i = NSImage(size: NSSize(width: 16, height: 16), flipped: false) { _ in
+            NSColor.black.setStroke()
+            let p = NSBezierPath(roundedRect: tall ? NSRect(x: 3.5, y: 1.5, width: 9, height: 13) : NSRect(x: 2.5, y: 2.5, width: 11, height: 11), xRadius: 1.5, yRadius: 1.5)
+            p.lineWidth = 1.4; p.stroke()
+            return true
+        }
+        i.isTemplate = true
+        return i
+    }
     @objc func resize() { UserDefaults.standard.set(size.doubleValue, forKey: "thumb"); grid.thumb = size.doubleValue }
     @objc func toggleSub() { go(folder); window.makeFirstResponder(grid) }
     @objc func reload() {

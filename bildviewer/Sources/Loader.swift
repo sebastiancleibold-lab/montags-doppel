@@ -46,7 +46,7 @@ final class Thumb {
 /// Vorschaubilder: Arbeitsspeicher → Zwischenspeicher auf dem Mac → Kamera-Mini-Bild → ganzes Foto.
 final class ThumbStore {
     static let shared = ThumbStore()
-    static let px = 400
+    static let px = 512
     private let mem = NSCache<NSString, Thumb>()
     private let pool = WantedPool(workers: 6, qos: .userInitiated)
     let dir: URL

@@ -18,7 +18,10 @@ final class GridView: NSView, NSDraggingSource {
     var onFolderFlip: ((Bool) -> Void)?
     var loading = true
     private var cols = 1
-    private var cell: NSSize { NSSize(width: thumb + 16, height: thumb + 34) }
+    /// Hochformat-Kacheln im A4-Verhältnis; die Vorschau steht immer ganz darin, nie beschnitten.
+    var tall = false { didSet { if tall != oldValue { relayout(); scrollToSelection() } } }
+    var tile: CGFloat { tall ? (thumb * 1.414).rounded() : thumb }
+    private var cell: NSSize { NSSize(width: thumb + 16, height: tile + 34) }
     private var left: CGFloat = 0
     private var lastTop: CGFloat = 0
 
@@ -93,9 +96,9 @@ final class GridView: NSView, NSDraggingSource {
                 NSColor.controlAccentColor.withAlphaComponent(0.3).setFill()
                 NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7).fill()
             }
-            let box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: thumb)
+            let box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: tile)
             if it.isDir {
-                Self.drawFolder(in: box.insetBy(dx: thumb * 0.2, dy: thumb * 0.26))
+                Self.drawFolder(in: box.insetBy(dx: thumb * 0.2, dy: (tile - thumb * 0.48) / 2))
             } else if let t = ThumbStore.shared.get(it) {
                 if let img = t.image {
                     let f = min(box.width / CGFloat(img.width), box.height / CGFloat(img.height))
@@ -108,12 +111,12 @@ final class GridView: NSView, NSDraggingSource {
                     if it.isPDF { c.setStrokeColor(NSColor.tertiaryLabelColor.cgColor); c.setLineWidth(1); c.stroke(CGRect(x: 0.5, y: 0.5, width: w - 1, height: h - 1)) }
                     c.restoreGState()
                 } else {
-                    ("nicht lesbar" as NSString).draw(in: box.insetBy(dx: 0, dy: thumb / 2 - 8), withAttributes: [
+                    ("nicht lesbar" as NSString).draw(in: box.insetBy(dx: 0, dy: tile / 2 - 8), withAttributes: [
                         .font: NSFont.systemFont(ofSize: 11), .foregroundColor: NSColor.tertiaryLabelColor, .paragraphStyle: ps])
                 }
             } else {
                 NSColor.quaternaryLabelColor.setFill()
-                box.insetBy(dx: thumb * 0.08, dy: thumb * 0.2).fill()
+                box.insetBy(dx: thumb * 0.08, dy: tile * 0.2).fill()
             }
             (it.name as NSString).draw(in: NSRect(x: r.minX + 6, y: box.maxY + 4, width: r.width - 12, height: 16), withAttributes: [
                 .font: NSFont.systemFont(ofSize: 11), .paragraphStyle: ps,
@@ -165,10 +168,10 @@ final class GridView: NSView, NSDraggingSource {
     private func index(at p: NSPoint) -> Int? { range(NSRect(x: 0, y: p.y, width: 1, height: 1)).first { rect($0).contains(p) } }
     /// Bild und Name; der leere Rand der Zelle gehört dem Auswahlrahmen.
     private func body(_ i: Int) -> [NSRect] {
-        let r = rect(i), box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: thumb)
+        let r = rect(i), box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: tile)
         let label = NSRect(x: box.minX, y: box.maxY + 2, width: thumb, height: 18)
-        guard !items[i].isDir, let g = ThumbStore.shared.get(items[i])?.image else { return [box.insetBy(dx: thumb * 0.15, dy: thumb * 0.15), label] }
-        let f = min(thumb / CGFloat(g.width), thumb / CGFloat(g.height)), w = CGFloat(g.width) * f, h = CGFloat(g.height) * f
+        guard !items[i].isDir, let g = ThumbStore.shared.get(items[i])?.image else { return [box.insetBy(dx: thumb * 0.15, dy: tile * 0.15), label] }
+        let f = min(thumb / CGFloat(g.width), tile / CGFloat(g.height)), w = CGFloat(g.width) * f, h = CGFloat(g.height) * f
         return [NSRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h), label]
     }
     override func mouseDown(with e: NSEvent) {
