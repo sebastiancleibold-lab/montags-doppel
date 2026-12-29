@@ -49,14 +49,14 @@ S=$(ls "$T"/fotos/*Garda*/*.jpg | head -1)
 for i in $(seq 10000); do ln "$S" "$T/riesig/DSC_$i.jpg"; done
 du -sh "$T"/fotos; ls -la "$T"/formate | head -30
 
-# Echte Kameradateien (raw.pixls.us, CC0) und PSD
+# Echte Kameradateien (Beispielsammlung von metadata-extractor) und PSD
 D="$T/roh/echt"; mkdir -p "$D" "$T/roh-echt"
 if ! ls "$D"/*.nef >/dev/null 2>&1; then
   for n in 61 62; do curl -sfL --max-time 90 -o "$D/beispiel$n.nef" "https://www.samplefiles.org/?dl_id=$n" || echo "Beispiel $n nicht ladbar"; done
   G=drewnoakes/metadata-extractor-images
   curl -sfL --max-time 30 "https://api.github.com/repos/$G/git/trees/HEAD?recursive=1" | grep -oiE '"path": *"[^"]+\.(nef|dng)"' | cut -d'"' -f4 > "$T/raws.txt" || echo "Beispielliste nicht ladbar"
-  wc -l < "$T/raws.txt"; head -40 "$T/raws.txt"
-  { grep -i 'nef$' "$T/raws.txt" | head -6; grep -iE 'apple|iphone' "$T/raws.txt" | head -2; grep -i 'dng$' "$T/raws.txt" | head -2; } | sort -u | while read -r f; do
+  wc -l < "$T/raws.txt"
+  { grep -i 'nikon.*nef$' "$T/raws.txt" | head -6 || true; grep -iE 'apple|iphone' "$T/raws.txt" | head -2 || true; grep -i 'dng$' "$T/raws.txt" | head -2 || true; } | sort -u | while read -r f; do
     b=$(basename "$f"); curl -sfL --max-time 60 -o "$D/${b// /_}" "https://raw.githubusercontent.com/$G/HEAD/${f// /%20}" || echo "Beispiel $f nicht ladbar"
   done
 fi

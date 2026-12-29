@@ -41,7 +41,7 @@ enum Names {
 /// Dialog für mehrere Dateien (mit Vorschau) und für die Großansicht.
 final class RenameDialog: NSObject, NSTextFieldDelegate {
     private let items: [Item], field = NSTextField(frame: NSRect(x: 0, y: 44, width: 340, height: 24)), hint = NSTextField(wrappingLabelWithString: "")
-    private let alert = MainController.alert()
+    private let alert = Dialog()
     private let taken: Set<String>
     init(_ i: [Item], taken t: Set<String>) { items = i; taken = t }
     private var names: [String] {
@@ -61,7 +61,7 @@ final class RenameDialog: NSObject, NSTextFieldDelegate {
         alert.addButton(withTitle: "Umbenennen"); alert.addButton(withTitle: "Abbrechen")
         alert.window.initialFirstResponder = field
         update()
-        alert.beginSheetModal(for: w) { r in if r == .alertFirstButtonReturn { done(self.names) } }   // hält den Dialog am Leben
+        alert.beginSheetModal(for: w) { [self] r in if r == .alertFirstButtonReturn { done(names) } }   // hält den Dialog am Leben
     }
     func controlTextDidChange(_ n: Notification) { update() }
     private func update() {

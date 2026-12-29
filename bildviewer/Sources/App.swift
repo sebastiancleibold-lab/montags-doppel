@@ -336,8 +336,6 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private var chosen: [Item] { viewer.isHidden ? grid.chosen : viewer.current.map { [$0] } ?? [] }
     /// Solange ein Dialog offen ist, dürfen Tastenkürzel nicht auf die Bilder dahinter wirken.
     static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
-    /// Symbol direkt aus der App: Der Weg über den Symboldienst des Systems kann die Oberfläche sekundenlang anhalten.
-    static func alert() -> NSAlert { let a = NSAlert(); if let i = icon { a.icon = i }; return a }
     /// Wird gerade ein Name getippt, gehören ⌘⌫, ⌘Z und ⌘C dem Textfeld.
     private var typing: NSText? { NSApp.keyWindow?.firstResponder as? NSText }
     private var free: Bool { NSApp.modalWindow == nil && window.attachedSheet == nil }
@@ -367,7 +365,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         cache[folder.path] = nil
         if !viewer.isHidden { viewer.close() }
         go(folder, history: false, select: grid.current?.name)
-        let a = Self.alert(); a.alertStyle = .warning
+        let a = Dialog()
         a.messageText = "\(o.errors.count) von \(o.errors.count + o.done.count) Dateien blieben, wo sie waren"
         a.informativeText = o.errors.prefix(6).joined(separator: "\n")
         a.beginSheetModal(for: window)
@@ -556,7 +554,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         if let last = d.object(forKey: key) as? Date, Calendar.current.isDateInToday(last) { return }
         guard free, viewer.isHidden, picker == nil else { return }
         d.set(Date(), forKey: key)
-        let a = Self.alert()
+        let a = Dialog()
         a.messageText = "Alte Dateien im Papierkorb"
         a.informativeText = "\(count(b.oldFiles)) (\(size(b.oldBytes))) liegen seit mindestens 30 Tagen im Papierkorb auf „\(name(b))“. Sollen sie endgültig gelöscht werden? Neuere bleiben liegen."
         a.addButton(withTitle: "Später"); a.addButton(withTitle: "Papierkorb ansehen"); a.addButton(withTitle: "Endgültig löschen")
@@ -591,7 +589,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             let all = FileOps.bins()
             DispatchQueue.main.async { [self] in
                 guard let b = all.first(where: { $0.volume.path == here && $0.files > 0 }) ?? (inBin ? nil : all.first(where: { $0.files > 0 })) else { return tell("Der Papierkorb ist leer") }
-                let a = Self.alert(); a.alertStyle = .critical
+                let a = Dialog()
                 a.messageText = "Papierkorb auf „\(name(b))“ leeren?"
                 a.informativeText = "\(count(b.files)) (\(size(b.bytes))) werden endgültig gelöscht. Das lässt sich nicht rückgängig machen."
                     + (b.oldFiles > 0 && b.oldFiles < b.files ? " Davon liegen \(b.oldFiles) seit mindestens 30 Tagen darin." : "")
@@ -646,7 +644,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         if p.runModal() == .OK, let u = p.url { go(u) }
     }
     @objc func connect() {
-        let a = Self.alert()
+        let a = Dialog()
         a.messageText = "Mit der QNAP verbinden"
         a.informativeText = "Name oder IP-Adresse, auf Wunsch mit Freigabe, z. B. 192.168.178.50/Medien. Benutzer und Passwort fragt macOS selbst ab. Die Freigabe erscheint danach links im Baum und bleibt dort gemerkt."
         let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
@@ -681,7 +679,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         go(u, history: false)
     }
     @objc func help() {
-        let a = Self.alert()
+        let a = Dialog()
         a.messageText = "Tasten"
         a.informativeText = """
         Übersicht
@@ -726,7 +724,6 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ n: Notification) {
         menu()
-        if let i = MainController.icon { NSApp.applicationIconImage = i }     // sonst holt jeder Dialog das Symbol beim Systemdienst
         main = MainController()
         NSApp.activate(ignoringOtherApps: true)
         let a = CommandLine.arguments

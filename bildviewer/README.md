@@ -1,6 +1,6 @@
 # Durchblick
 
-Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum und Vorschau links, Miniaturen rechts, Bild groß mit Eingabetaste oder Doppelklick. Bilder lassen sich einzeln oder mehrfach auswählen, verschieben und löschen.
+Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum und Vorschau links, Miniaturen rechts, Bild groß mit Eingabetaste oder Doppelklick. Bilder lassen sich einzeln oder mehrfach auswählen, verschieben, umbenennen und löschen.
 
 - Bauen: `./build.sh` (Xcode Command Line Tools genügen) erzeugt `build/Durchblick.app` für Intel und Apple Silicon, ab macOS 11. GitHub Actions baut und testet bei jedem Push auf einem Arbeitszweig.
 - Selbsttest mit Messung: `Durchblick --messen <Bilderordner> <Ausgabeordner>`. `DURCHBLICK_SIM_MBPS` und `DURCHBLICK_SIM_MS` stellen ein Netzlaufwerk nach.
@@ -20,3 +20,11 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 - Löschen nutzt den Mac-Papierkorb. Auf Netzlaufwerken gibt es ihn nicht, dort wandert die Datei nach `@Durchblick-Papierkorb/<Datum>/<alter Pfad>` auf derselben Freigabe.
 - Dieser Papierkorb steht im Baum, dort kann man zurücklegen oder leeren. Beim Start erinnert die App höchstens einmal täglich an Bilder, die seit mindestens 30 Tagen darin liegen. Endgültig gelöscht wird nur nach Rückfrage.
 - Ordner lassen sich bewusst nicht verschieben oder löschen.
+
+## Umbenennen
+- U, F2 oder Klick auf den Namen einer ausgewählten Kachel: Name an Ort und Stelle ändern, Eingabe bestätigt, Tabulator geht zum nächsten, Esc bricht ab. Die Endung bleibt erhalten.
+- Mehrere Dateien: ein Name plus laufende Nummer, mit Vorschau. Zusammengehörige Dateien (NEF und JPG) bekommen dieselbe Nummer.
+- Ordner auch per Rechtsklick im Baum. Vorhandene Namen werden nie überschrieben, ⌘Z macht rückgängig.
+
+## Kacheln
+- Umschalter quadratisch oder Hochformat, für Bilder und PDF. Vorschauen sind immer unbeschnitten, die Wahl bleibt gespeichert.
