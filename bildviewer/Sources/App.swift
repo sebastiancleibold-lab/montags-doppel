@@ -11,6 +11,8 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private let split = NSSplitView(), leftSplit = NSSplitView()
     private let path = NSTextField(labelWithString: ""), status = NSTextField(labelWithString: ""), info = NSTextField(labelWithString: "")
     private let sortBox = NSPopUpButton(), size = NSSlider(), sub = NSButton(checkboxWithTitle: "Mit Unterordnern", target: nil, action: nil)
+    private let moveButton = NSButton(title: "Verschieben …  V", target: nil, action: nil), deleteButton = NSButton(title: "Löschen  ⌘⌫", target: nil, action: nil)
+    private(set) var picker: MovePicker?
     private(set) var folder = FileManager.default.homeDirectoryForCurrentUser
     private var listing = Listing()
     private var cache: [String: Listing] = [:]      // schon gelesene Ordner sofort zeigen, dann nachprüfen
@@ -81,6 +83,14 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         grid.thumb = size.doubleValue
         grid.onOpen = { [unowned self] it in it.isDir ? go(it.url) : openViewer(it) }
         grid.onUp = { [unowned self] in goUp() }
+        grid.registerForDraggedTypes([.fileURL])
+        grid.onDelete = { [unowned self] in deleteChosen() }
+        grid.onMove = { [unowned self] in moveChosen() }
+        grid.onDrop = { [unowned self] it in move(grid.chosen, to: it.url) }
+        viewer.onDelete = { [unowned self] in deleteChosen() }
+        viewer.onMove = { [unowned self] in moveChosen() }
+        tree.onDrop = { [unowned self] u in move(grid.chosen, to: u) }
+        FileOps.shared.onProgress = { [unowned self] n, of in status.stringValue = "\(n) von \(of) Dateien …" }
         grid.onSelect = { [unowned self] in picked($0) }
         gridScroll.documentView = grid
         gridScroll.hasVerticalScroller = true
@@ -115,13 +125,18 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let root = NSView()
-        for v in [bar, split, status, viewer] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
+        moveButton.target = self; moveButton.action = #selector(moveChosen)
+        deleteButton.target = self; deleteButton.action = #selector(deleteChosen)
+        let foot = NSStackView(views: [status, moveButton, deleteButton])
+        for b in [moveButton, deleteButton] { b.bezelStyle = .rounded; b.controlSize = .small; b.font = .systemFont(ofSize: 11); b.refusesFirstResponder = true }
+        status.setContentHuggingPriority(.init(1), for: .horizontal)
+        for v in [bar, split, foot, viewer] as [NSView] { v.translatesAutoresizingMaskIntoConstraints = false; root.addSubview(v) }
         viewer.isHidden = true
         NSLayoutConstraint.activate([
             bar.topAnchor.constraint(equalTo: root.topAnchor), bar.leadingAnchor.constraint(equalTo: root.leadingAnchor), bar.trailingAnchor.constraint(equalTo: root.trailingAnchor),
             split.topAnchor.constraint(equalTo: bar.bottomAnchor), split.leadingAnchor.constraint(equalTo: root.leadingAnchor), split.trailingAnchor.constraint(equalTo: root.trailingAnchor),
-            status.topAnchor.constraint(equalTo: split.bottomAnchor, constant: 4), status.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
-            status.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10), status.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -5),
+            foot.topAnchor.constraint(equalTo: split.bottomAnchor, constant: 4), foot.leadingAnchor.constraint(equalTo: root.leadingAnchor, constant: 10),
+            foot.trailingAnchor.constraint(equalTo: root.trailingAnchor, constant: -10), foot.bottomAnchor.constraint(equalTo: root.bottomAnchor, constant: -5),
             viewer.topAnchor.constraint(equalTo: root.topAnchor), viewer.bottomAnchor.constraint(equalTo: root.bottomAnchor),
             viewer.leadingAnchor.constraint(equalTo: root.leadingAnchor), viewer.trailingAnchor.constraint(equalTo: root.trailingAnchor)])
         window.contentView = root
@@ -191,12 +206,19 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         if let o = open, !listing.images.isEmpty {
             i = o == "" ? listing.dirs.count : o == "\u{0}" ? all.count - 1 : (all.firstIndex { $0.name == o } ?? i)
         }
+        defer { if let n = pendingNote { pendingNote = nil; tell(n) } }
         if select == nil, open == nil, !listing.images.isEmpty, listing.dirs.isEmpty { i = 0 }
         grid.show(all, select: i)
         summary()
         if open != nil, let it = grid.current, !it.isDir { openViewer(it) }
     }
     private func summary() {
+        let c = grid.chosen
+        moveButton.isEnabled = !c.isEmpty; deleteButton.isEnabled = !c.isEmpty
+        if grid.marks.count > 1 {
+            status.stringValue = "\(c.count) \(c.count == 1 ? "Bild" : "Bilder") ausgewählt (\(ByteCountFormatter.string(fromByteCount: c.reduce(0) { $0 + $1.size }, countStyle: .file)))"
+            return
+        }
         let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "de_DE")
         let n = listing.images.count, d = listing.dirs.count
         let bytes = listing.images.reduce(Int64(0)) { $0 + $1.size }
@@ -270,6 +292,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private func picked(_ it: Item?) {
         preview.item = it
         preview.update(); showInfo()
+        if !grid.loading { summary() }
         previewDelay?.cancel()
         guard viewer.isHidden, let it, !it.isDir else { return }
         // Kurz warten: beim schnellen Durchlaufen mit Pfeiltasten nicht jedes Bild laden
@@ -284,6 +307,137 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private func showInfo() {
         guard let it = preview.item else { info.stringValue = ""; return }
         info.stringValue = it.name + "\n" + (PictureStore.shared.get(it)?.info ?? "")
+    }
+
+    // MARK: Verschieben und Löschen
+
+    private var chosen: [Item] { viewer.isHidden ? grid.chosen : viewer.current.map { [$0] } ?? [] }
+    /// Solange ein Dialog offen ist, dürfen Tastenkürzel nicht auf die Bilder dahinter wirken.
+    private var free: Bool { NSApp.modalWindow == nil && window.attachedSheet == nil }
+    private func count(_ n: Int) -> String { n == 1 ? "1 Bild" : "\(n) Bilder" }
+    private func tell(_ s: String) { status.stringValue = s; if !viewer.isHidden { viewer.say(s) } }
+
+    /// Nimmt die Bilder sofort aus der Ansicht; die Dateien folgen im Hintergrund.
+    private func takeOut(_ gone: Set<String>) {
+        for d in Set(gone.map { ($0 as NSString).deletingLastPathComponent }) { cache[d]?.images.removeAll { gone.contains($0.url.path) } }
+        guard listing.images.contains(where: { gone.contains($0.url.path) }) else { return }
+        listing.images.removeAll { gone.contains($0.url.path) }
+        let first = grid.items.firstIndex { gone.contains($0.url.path) } ?? 0
+        let all = (deep ? [] : listing.dirs) + listing.images
+        let at = grid.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        grid.show(all, select: min(first, all.count - 1))
+        if !viewer.isHidden { viewer.remove(gone) } else {
+            grid.scroll(at); grid.scrollToSelection()        // Ausschnitt nicht verspringen lassen
+        }
+        summary()
+    }
+    private func finished(_ o: FileOps.Outcome, _ text: String) {
+        takeOut(Set(o.done.map(\.from.path)))
+        for s in o.done { cache[s.to.deletingLastPathComponent().path] = nil }
+        if !o.done.isEmpty { tell(text + "     ⌘Z macht rückgängig") }
+        guard !o.errors.isEmpty else { return }
+        cache[folder.path] = nil
+        if !viewer.isHidden { viewer.close() }
+        go(folder, history: false, select: grid.current?.name)
+        let a = NSAlert(); a.alertStyle = .warning
+        a.messageText = "\(o.errors.count) von \(o.errors.count + o.done.count) Dateien blieben, wo sie waren"
+        a.informativeText = o.errors.prefix(6).joined(separator: "\n")
+        a.beginSheetModal(for: window)
+    }
+    func move(_ items: [Item], to dir: URL) {
+        let files = items.map(\.url).filter { $0.deletingLastPathComponent().path != dir.path }
+        guard !files.isEmpty else { return }
+        Targets.use(dir)
+        takeOut(Set(files.map(\.path)))
+        tell("Verschiebe \(count(files.count)) nach „\(dir.lastPathComponent)“ …")
+        FileOps.shared.move(files, to: dir) { [self] o in finished(o, "\(count(o.done.count)) nach „\(dir.lastPathComponent)“ verschoben") }
+    }
+    @objc func deleteChosen() {
+        guard picker == nil, free else { return }
+        let files = chosen.map(\.url)
+        guard !files.isEmpty else { return NSSound.beep() }
+        if files.contains(where: FileOps.isInTrash) {
+            return tell("Liegt schon im Papierkorb. Endgültig löschen: Menü Ablage, Papierkorb der Freigabe leeren")
+        }
+        takeOut(Set(files.map(\.path)))
+        tell("Lösche \(count(files.count)) …")
+        FileOps.shared.delete(files) { [self] o in finished(o, "\(count(o.done.count)) in den Papierkorb gelegt") }
+    }
+    @objc func moveChosen() {
+        let c = chosen
+        guard free else { return }
+        guard !c.isEmpty, picker == nil else { return NSSound.beep() }
+        let paths = Targets.all
+        guard !paths.isEmpty else { return chooseTarget(c) }
+        let p = MovePicker(title: "\(count(c.count)) verschieben nach", paths: paths, current: folder.path)
+        let back = window.firstResponder
+        let end = { [unowned self] in p.removeFromSuperview(); picker = nil; window.makeFirstResponder(back) }
+        p.onCancel = end
+        p.onPick = { [unowned self] u in end(); if let u { move(c, to: u) } else { chooseTarget(c) } }
+        let r = window.contentView!
+        p.setFrameOrigin(NSPoint(x: (r.bounds.width - p.frame.width) / 2, y: (r.bounds.height - p.frame.height) / 2))
+        p.autoresizingMask = [.minXMargin, .maxXMargin, .minYMargin, .maxYMargin]
+        r.addSubview(p)
+        picker = p
+        window.makeFirstResponder(p)
+    }
+    private func chooseTarget(_ c: [Item]) {
+        let p = NSOpenPanel()
+        p.canChooseDirectories = true; p.canChooseFiles = false; p.canCreateDirectories = true
+        p.prompt = "Hierher verschieben"; p.message = "\(count(c.count)) verschieben"
+        p.directoryURL = folder.deletingLastPathComponent()
+        p.beginSheetModal(for: window) { [self] r in if r == .OK, let u = p.url { move(c, to: u.standardizedFileURL) } }
+    }
+    @objc func undoLast() {
+        guard free else { return }
+        guard FileOps.shared.pending == 0 else { return tell("Einen Moment, die letzte Aktion läuft noch") }
+        guard FileOps.shared.canUndo else { return tell("Nichts rückgängig zu machen") }
+        FileOps.shared.undo { [self] o in
+            let dirs = Set((o.done.map { $0.to } + o.done.map { $0.from }).map { $0.deletingLastPathComponent().path })
+            dirs.forEach { cache[$0] = nil }
+            ThumbStore.shared.forget(); PictureStore.shared.forgetBroken()
+            let note = o.errors.isEmpty ? "\(count(o.done.count)) zurückgelegt" : "Nicht zurückgelegt: " + o.errors[0]
+            let back = o.done.first { $0.to.deletingLastPathComponent().path == folder.path }?.to.lastPathComponent
+            let big = !viewer.isHidden
+            if deep || dirs.contains(folder.path) { pendingNote = note }
+            if deep { if big { viewer.close() }; go(folder, history: false) } else if dirs.contains(folder.path) {
+                go(folder, history: false, select: back ?? grid.current?.name, open: big ? back : nil)
+            }
+            tell(note)
+        }
+    }
+    private var pendingNote: String?
+
+    @objc func showTrash() {
+        guard let t = trashHere() else { return }
+        sub.state = .on; go(t)
+    }
+    private func trashHere() -> URL? {
+        guard let v = FileOps.volume(of: folder), FileManager.default.fileExists(atPath: FileOps.trash(on: v).path) else {
+            tell("Auf diesem Laufwerk gibt es keinen Durchblick-Papierkorb"); return nil
+        }
+        return FileOps.trash(on: v)
+    }
+    @objc func emptyTrash() {
+        guard let t = trashHere() else { return }
+        io.async {
+            var n = 0, bytes = 0
+            for case let u as URL in FileManager.default.enumerator(at: t, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) ?? .init() {
+                if let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true { n += 1; bytes += v.fileSize ?? 0 }
+            }
+            DispatchQueue.main.async { [self] in
+                let a = NSAlert(); a.alertStyle = .critical
+                a.messageText = "\(n) Dateien endgültig löschen?"
+                a.informativeText = "\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) in \(t.path). Das lässt sich nicht rückgängig machen."
+                a.addButton(withTitle: "Abbrechen"); a.addButton(withTitle: "Endgültig löschen")
+                guard a.runModal() == .alertSecondButtonReturn else { return }
+                if FileOps.isInTrash(folder) { sub.state = .off; go(t.deletingLastPathComponent()) }
+                FileOps.shared.queue.async {
+                    let e = Result { try FileManager.default.removeItem(at: t) }
+                    DispatchQueue.main.async { if case .failure(let x) = e { self.tell("Papierkorb nicht ganz geleert: " + x.localizedDescription) } else { self.tell("Papierkorb geleert") } }
+                }
+            }
+        }
     }
 
     // MARK: Aktionen
@@ -301,12 +455,13 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         tree.forget(); go(folder, select: grid.current?.name)
     }
     @objc func reveal() {
-        let it = viewer.isHidden ? grid.current : viewer.current
-        NSWorkspace.shared.activateFileViewerSelecting([it?.url ?? folder])
+        let c = chosen.map(\.url)
+        NSWorkspace.shared.activateFileViewerSelecting(c.isEmpty ? [grid.current?.url ?? folder] : c)
     }
     @objc func copyFile() {
-        guard let it = viewer.isHidden ? grid.current : viewer.current else { return }
-        NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects([it.url as NSURL])
+        let c = chosen
+        guard !c.isEmpty else { return }
+        NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects(c.map { $0.url as NSURL })
     }
     @objc func openFolder() {
         let p = NSOpenPanel(); p.canChooseDirectories = true; p.canChooseFiles = false
@@ -354,6 +509,12 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         Übersicht
         Pfeile wählen, Eingabe öffnet, Rücktaste einen Ordner hoch
         ⌘→ / ⌘← nächster / voriger Ordner mit Bildern
+        ⌘-Klick, ⇧-Klick, ⇧-Pfeile, Rahmen ziehen, ⌘A: mehrere auswählen
+
+        Verschieben und Löschen (überall)
+        V, dann Ziffer des Zielordners; oder auf einen Ordner ziehen
+        ⌘⌫ oder Entf: in den Papierkorb, ⌘Z macht rückgängig
+
         Buchstabe springt zum Namen, ⌘R neu einlesen, ⌘K QNAP
 
         Bildansicht
@@ -390,6 +551,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         if let i = a.firstIndex(of: "--messen"), a.count > i + 2 { Bench(main, a[i + 1], a[i + 2]).start(); return }
         if let u = pending { show(u) } else { main.restore() }
     }
+    /// Beim Beenden laufende Dateiaktionen erst abschließen.
+    func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {
+        if FileOps.shared.pending == 0 { return .terminateNow }
+        FileOps.shared.queue.async { DispatchQueue.main.async { a.reply(toApplicationShouldTerminate: true) } }
+        return .terminateLater
+    }
     private func menu() {
         let bar = NSMenu()
         func add(_ title: String, _ items: [(String, Selector?, String, NSEvent.ModifierFlags)]) {
@@ -406,8 +573,10 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Durchblick", [("Über Durchblick", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", c), ("-", nil, "", c),
                            ("Durchblick ausblenden", #selector(NSApplication.hide(_:)), "h", c), ("Beenden", #selector(NSApplication.terminate(_:)), "q", c)])
         add("Ablage", [("Ordner öffnen …", #selector(MainController.openFolder), "o", c), ("Mit QNAP verbinden …", #selector(MainController.connect), "k", c),
+                       ("-", nil, "", c), ("Verschieben …", #selector(MainController.moveChosen), "", c), ("Löschen", #selector(MainController.deleteChosen), "\u{8}", c),
+                       ("Papierkorb der Freigabe zeigen", #selector(MainController.showTrash), "", c), ("Papierkorb der Freigabe leeren …", #selector(MainController.emptyTrash), "", c), ("-", nil, "", c),
                        ("Im Finder zeigen", #selector(MainController.reveal), "r", [.command, .shift])])
-        add("Bearbeiten", [("Ausschneiden", #selector(NSText.cut(_:)), "x", c), ("Datei kopieren", #selector(MainController.copyFile), "c", c),
+        add("Bearbeiten", [("Rückgängig", #selector(MainController.undoLast), "z", c), ("-", nil, "", c), ("Ausschneiden", #selector(NSText.cut(_:)), "x", c), ("Datei kopieren", #selector(MainController.copyFile), "c", c),
                            ("Einsetzen", #selector(NSText.paste(_:)), "v", c), ("Alles auswählen", #selector(NSText.selectAll(_:)), "a", c)])
         let r = String(UnicodeScalar(NSRightArrowFunctionKey)!), l = String(UnicodeScalar(NSLeftArrowFunctionKey)!), u = String(UnicodeScalar(NSUpArrowFunctionKey)!)
         add("Gehe zu", [("Zurück", #selector(MainController.goBack), "[", c), ("Vorwärts", #selector(MainController.goForth), "]", c),

@@ -16,6 +16,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     let view = NSOutlineView()
     private(set) var roots: [Node] = []
     var onPick: ((URL) -> Void)?
+    var onDrop: ((URL) -> Void)?
     var onConnect: ((String) -> Void)?
     private var silent = false
     private let queue = DispatchQueue(label: "tree", qos: .userInitiated, attributes: .concurrent)
@@ -31,6 +32,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         view.dataSource = self
         view.delegate = self
         view.autosaveExpandedItems = false
+        view.registerForDraggedTypes([.fileURL])
         reloadRoots()
     }
     /// Freigaben merken, damit sie auch getrennt im Baum stehen und sich mit einem Klick verbinden lassen.
@@ -103,6 +105,16 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     func outlineView(_ v: NSOutlineView, isItemExpandable i: Any) -> Bool {
         guard let n = i as? Node, n.connect == nil else { return false }
         return n.kids.map { !$0.isEmpty } ?? true
+    }
+    func outlineView(_ v: NSOutlineView, validateDrop i: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex c: Int) -> NSDragOperation {
+        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil else { return [] }
+        if c != NSOutlineViewDropOnItemIndex { v.setDropItem(n, dropChildIndex: NSOutlineViewDropOnItemIndex) }
+        return .move
+    }
+    func outlineView(_ v: NSOutlineView, acceptDrop i: NSDraggingInfo, item: Any?, childIndex: Int) -> Bool {
+        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil else { return false }
+        DispatchQueue.main.async { self.onDrop?(n.url) }
+        return true
     }
     func outlineView(_ v: NSOutlineView, viewFor c: NSTableColumn?, item: Any) -> NSView? {
         let id = NSUserInterfaceItemIdentifier("cell")

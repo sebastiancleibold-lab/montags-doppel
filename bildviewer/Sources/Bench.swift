@@ -1,5 +1,6 @@
 import AppKit
 import ImageIO
+import CryptoKit
 
 /// Selbsttest: bedient die echte Oberfläche, misst Zeiten und macht Bildschirmfotos.
 /// Aufruf: Durchblick --messen <Bilderordner> <Ausgabeordner>
@@ -8,7 +9,21 @@ final class Bench {
     private var log: [String] = []
     init(_ m: MainController, _ d: String, _ o: String) { self.m = m; dir = URL(fileURLWithPath: d); out = URL(fileURLWithPath: o) }
 
-    func start() { Thread { self.run() }.start() }
+    func start() { Thread { self.watch() }.start(); Thread { self.run() }.start() }
+    /// Steht die Oberfläche länger als 20 s, wird festgehalten, woran.
+    private func watch() {
+        while true {
+            let s = DispatchSemaphore(value: 0)
+            DispatchQueue.main.async { s.signal() }
+            if s.wait(timeout: .now() + 20) == .timedOut {
+                print("FEHLER  Oberfläche hängt")
+                let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
+                p.arguments = ["\(getpid())", "2", "-mayDie"]
+                try? p.run(); p.waitUntilExit(); exit(3)
+            }
+            sleep(2)
+        }
+    }
     private func ui<T>(_ f: () -> T) -> T { DispatchQueue.main.sync(execute: f) }
     private func now() -> Double { CFAbsoluteTimeGetCurrent() * 1000 }
     private func wait(_ what: String, _ f: () -> Bool) -> Double {
@@ -46,6 +61,89 @@ final class Bench {
         return abs(Double(a.width) / Double(a.height) - Double(b.width) / Double(b.height)) > 0.1 ? 255 : zip(x, y).reduce(0) { $0 + abs(Double($1.0) - Double($1.1)) } / 256
     }
     private func check(_ n: String, _ ok: Bool) { say((ok ? "OK      " : "FEHLER  ") + n) }
+
+    // MARK: Verschieben und Löschen
+
+    private func sums(_ d: URL) -> [String: String] {
+        var o: [String: String] = [:]
+        for u in (try? FileManager.default.contentsOfDirectory(at: d, includingPropertiesForKeys: nil)) ?? [] where u.pathExtension == "jpg" {
+            o[u.lastPathComponent] = (try? Data(contentsOf: u)).map { SHA256.hash(data: $0).description }
+        }
+        return o
+    }
+    private func idle(_ s: String) { _ = wait(s) { FileOps.shared.pending == 0 }; usleep(500_000) }
+
+    private func files(_ photos: URL) {
+        let fm = FileManager.default, base = out.appendingPathComponent("ops-\(getpid())")
+        let a = base.appendingPathComponent("Quelle"), z = base.appendingPathComponent("Ziel")
+        for d in [a, z] { try! fm.createDirectory(at: d, withIntermediateDirectories: true) }
+        let src = try! FS.list(photos).images
+        for it in src.prefix(12) { try! fm.copyItem(at: it.url, to: a.appendingPathComponent(it.name)) }
+        try! fm.copyItem(at: src[20].url, to: z.appendingPathComponent(src[0].name))     // Namenskonflikt
+        let a0 = sums(a), z0 = sums(z)
+
+        ui { m.go(a) }
+        _ = wait("Quelle") { m.grid.items.count == 12 && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+        ui { m.window.makeFirstResponder(m.grid); m.grid.select(0) }
+        key(124, "", .shift); key(124, "", .shift)
+        check("⇧→ wählt drei Bilder", ui { m.grid.chosen.count } == 3)
+        ui { Targets.use(z) }
+        shot("8-auswahl")
+        key(9, "v"); check("V öffnet die Zielauswahl", ui { m.picker != nil })
+        shot("9-ziel")
+        key(18, "1"); idle("Verschieben")
+        check("Drei verschoben", sums(a).count == 9 && sums(z).count == 4)
+        check("Gleichnamige Datei am Ziel unverändert", sums(z)[src[0].name] == z0.values.first)
+        check("Ansicht zeigt 9 Bilder", ui { m.grid.items.count } == 9)
+        ui { m.undoLast() }; idle("Rückgängig")
+        check("Rückgängig: alles wie vorher", sums(a) == a0 && sums(z) == z0)
+        _ = wait("wieder 12") { m.grid.items.count == 12 }
+
+        ui { m.grid.select(2) }; key(124, "", .shift)
+        key(51, "\u{7f}", .command); idle("Löschen")
+        check("Zwei gelöscht", sums(a).count == 10)
+        ui { m.undoLast() }; idle("Rückgängig")
+        check("Gelöschte sind wieder da", sums(a) == a0)
+        _ = wait("wieder 12") { m.grid.items.count == 12 }
+
+        ui { m.openViewer(m.grid.items[4]) }
+        let next = ui { m.grid.items[5].name }
+        key(117, ""); idle("Löschen groß")
+        check("Großansicht: Entf löscht und zeigt das nächste", ui { m.viewer.current?.name } == next && !ui { m.viewer.isHidden } && sums(a).count == 11)
+        _ = wait("scharf") { m.viewer.isSharp }
+        shot("10-geloescht")
+        ui { m.undoLast() }; idle("Rückgängig")
+        _ = wait("wieder groß") { m.viewer.items.count == 12 && m.viewer.isSharp }
+        check("Großansicht: ⌘Z bringt das Bild zurück", sums(a) == a0 && ui { m.viewer.current?.name } == src[4].name)
+        key(53, "\u{1b}")
+        // Alles löschen und zurück
+        ui { m.grid.selectAll(nil) }; key(117, ""); idle("alles")
+        check("Alles gelöscht, Ordner leer", sums(a).isEmpty && ui { m.grid.items.isEmpty })
+        ui { m.undoLast() }; idle("Rückgängig"); check("Alles zurück", sums(a) == a0)
+
+        // Echte Maus: Rahmen aufziehen, dann auf die Ordnerkachel ziehen
+        ui { m.go(base) }
+        for i in 0..<2 { try! fm.copyItem(at: src[i].url, to: base.appendingPathComponent("lose\(i).jpg")) }
+        ui { m.reload() }
+        _ = wait("lose") { m.grid.items.count == 4 && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+        ui { m.grid.select(2) }; key(124, "", .shift)
+        let (from, to) = ui { (center(3), center(1)) }
+        mouse(.leftMouseDown, from)
+        for k in 1...20 { let f = CGFloat(k) / 20; mouse(.leftMouseDragged, CGPoint(x: from.x + (to.x - from.x) * f, y: from.y + (to.y - from.y) * f)) }
+        usleep(400_000); shot("11-ziehen"); mouse(.leftMouseUp, to)
+        usleep(1_500_000); idle("Ziehen")
+        say((sums(z).count == 3 ? "OK      " : "HINWEIS ") + "Ziehen mit der Maus auf einen Ordner: \(sums(z).count - 1) von 2 angekommen")
+        try? fm.removeItem(at: base)
+    }
+    private func center(_ i: Int) -> CGPoint {
+        let r = m.grid.rect(i), w = m.grid.convert(NSPoint(x: r.midX, y: r.minY + 8 + m.grid.thumb / 2), to: nil)
+        let s = m.window.convertPoint(toScreen: w)
+        return CGPoint(x: s.x, y: NSScreen.screens[0].frame.height - s.y)
+    }
+    private func mouse(_ t: CGEventType, _ p: CGPoint) {
+        CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)?.post(tap: .cghidEventTap)
+        usleep(30_000)
+    }
 
     private func run() {
         ui { m.window.setFrame(NSScreen.main!.visibleFrame, display: true) }
@@ -97,6 +195,7 @@ final class Bench {
         })
 
         // Bedienung
+        _ = wait("scharf") { m.viewer.isSharp }
         let i0 = ui { m.viewer.index }
         key(49, " "); check("Leertaste blättert weiter", ui { m.viewer.index } == i0 + 1)
         key(51, "\u{7f}"); check("Rücktaste blättert zurück", ui { m.viewer.index } == i0)
@@ -137,6 +236,7 @@ final class Bench {
         }
         stat("Seite weiterscrollen, bis alle Vorschauen da", sc)
 
+        files(folder)
         let formats = dir.deletingLastPathComponent().appendingPathComponent("formate")
         if FileManager.default.fileExists(atPath: formats.path) {
             ui { m.go(formats) }

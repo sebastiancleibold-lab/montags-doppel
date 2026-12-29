@@ -1,9 +1,16 @@
 import AppKit
 
 /// Vorschau-Raster. Zeichnet nur sichtbare Zellen selbst, bleibt daher auch bei Zehntausenden Bildern flüssig.
-final class GridView: NSView {
+final class GridView: NSView, NSDraggingSource {
     var items: [Item] = [] { didSet { for (i, it) in items.enumerated() { it.index = i } } }
-    private(set) var selected = -1
+    private(set) var selected = -1           // Tastaturmarke
+    private(set) var marks = IndexSet()      // alles Ausgewählte
+    private var anchor = 0
+    var onDelete: (() -> Void)?
+    var onMove: (() -> Void)?
+    var onDrop: ((Item) -> Void)?            // Auswahl auf eine Ordnerkachel gezogen
+    /// Ausgewählte Bilder; Ordner lassen sich bewusst nicht verschieben oder löschen.
+    var chosen: [Item] { marks.filter { items.indices.contains($0) }.map { items[$0] }.filter { !$0.isDir } }
     var thumb: CGFloat = 170 { didSet { relayout(); scrollToSelection() } }
     var onOpen: ((Item) -> Void)?
     var onSelect: ((Item?) -> Void)?
@@ -23,6 +30,8 @@ final class GridView: NSView {
     func show(_ list: [Item], select: Int) {
         items = list
         selected = list.indices.contains(select) ? select : (list.isEmpty ? -1 : 0)
+        marks = selected >= 0 ? [selected] : []
+        anchor = max(0, selected)
         relayout()
         if selected <= 0 { enclosingScrollView?.contentView.scroll(to: .zero) } else { scrollToSelection() }
         enclosingScrollView.map { $0.reflectScrolledClipView($0.contentView) }
@@ -76,16 +85,17 @@ final class GridView: NSView {
         let focus = window?.firstResponder === self
         let ps = NSMutableParagraphStyle(); ps.alignment = .center; ps.lineBreakMode = .byTruncatingMiddle
         for i in range(dirty) {
-            let it = items[i], r = rect(i), sel = i == selected
+            let it = items[i], r = rect(i), sel = marks.contains(i)
             if sel {
                 (focus ? NSColor.controlAccentColor : NSColor.unemphasizedSelectedContentBackgroundColor).setFill()
+                NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7).fill()
+            } else if i == dropTarget {
+                NSColor.controlAccentColor.withAlphaComponent(0.3).setFill()
                 NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7).fill()
             }
             let box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: thumb)
             if it.isDir {
-                let s = thumb * 0.62
-                Self.folder.draw(in: NSRect(x: box.midX - s / 2, y: box.midY - s / 2, width: s, height: s),
-                                 from: .zero, operation: .sourceOver, fraction: 1, respectFlipped: true, hints: nil)
+                Self.drawFolder(in: box.insetBy(dx: thumb * 0.2, dy: thumb * 0.26))
             } else if let t = ThumbStore.shared.get(it) {
                 if let img = t.image {
                     let f = min(box.width / CGFloat(img.width), box.height / CGFloat(img.height))
@@ -109,41 +119,183 @@ final class GridView: NSView {
                 .foregroundColor: sel && focus ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor])
         }
     }
-    private static let folder = NSWorkspace.shared.icon(for: .folder)
+    /// Selbst gezeichnet: Das Ordnersymbol des Systems wird beim ersten Mal über einen Systemdienst geholt und kann die Oberfläche anhalten.
+    private static func drawFolder(in r: NSRect) {
+        let k = r.width * 0.06
+        NSColor(srgbRed: 0.24, green: 0.60, blue: 0.86, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY, width: r.width * 0.45, height: r.height * 0.4), xRadius: k, yRadius: k).fill()
+        NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY + r.height * 0.12, width: r.width, height: r.height * 0.6), xRadius: k, yRadius: k).fill()
+        NSColor(srgbRed: 0.45, green: 0.78, blue: 0.97, alpha: 1).setFill()
+        NSBezierPath(roundedRect: NSRect(x: r.minX, y: r.minY + r.height * 0.22, width: r.width, height: r.height * 0.78), xRadius: k, yRadius: k).fill()
+    }
 
-    func select(_ i: Int) {
+    func select(_ i: Int, extend: Bool = false) {
         guard !items.isEmpty else { return }
         let n = min(max(0, i), items.count - 1)
-        if selected >= 0 { setNeedsDisplay(rect(selected)) }
         selected = n
-        setNeedsDisplay(rect(n))
+        if extend { mark(IndexSet(integersIn: min(anchor, n)...max(anchor, n))) } else { anchor = n; mark([n]) }
         scrollToSelection()
         onSelect?(current)
     }
+    private func mark(_ s: IndexSet) {
+        for i in marks.symmetricDifference(s) where items.indices.contains(i) { setNeedsDisplay(rect(i)) }
+        marks = s
+    }
+    private func toggle(_ i: Int) {
+        var m = marks
+        if m.contains(i), m.count > 1 { m.remove(i); selected = m.integerLessThan(i) ?? m.first! } else { m.insert(i); selected = i }
+        anchor = i
+        mark(m)
+        onSelect?(current)
+    }
+    override func selectAll(_ sender: Any?) {
+        let pics = IndexSet(items.indices.filter { !items[$0].isDir })
+        guard !pics.isEmpty else { return }
+        mark(pics); onSelect?(current)
+    }
     func scrollToSelection() { if selected >= 0 { scrollToVisible(rect(selected).insetBy(dx: 0, dy: -4)) } }
 
+    // MARK: Maus
+
+    private var pressAt = NSPoint.zero, pressed: Int?, onPicture = false, collapse = false, moved = false
+    private var band: NSRect?, before = IndexSet()
+    private let bandLayer = CALayer()
+
+    private func index(at p: NSPoint) -> Int? { range(NSRect(x: 0, y: p.y, width: 1, height: 1)).first { rect($0).contains(p) } }
+    /// Bild und Name; der leere Rand der Zelle gehört dem Auswahlrahmen.
+    private func body(_ i: Int) -> [NSRect] {
+        let r = rect(i), box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: thumb)
+        let label = NSRect(x: box.minX, y: box.maxY + 2, width: thumb, height: 18)
+        guard !items[i].isDir, let g = ThumbStore.shared.get(items[i])?.image else { return [box.insetBy(dx: thumb * 0.15, dy: thumb * 0.15), label] }
+        let f = min(thumb / CGFloat(g.width), thumb / CGFloat(g.height)), w = CGFloat(g.width) * f, h = CGFloat(g.height) * f
+        return [NSRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h), label]
+    }
     override func mouseDown(with e: NSEvent) {
         window?.makeFirstResponder(self)
-        let p = convert(e.locationInWindow, from: nil)
-        guard let i = range(NSRect(x: 0, y: p.y, width: 1, height: 1)).first(where: { rect($0).contains(p) }) else { return }
-        select(i)
-        if e.clickCount == 2, let it = current { onOpen?(it) }
+        pressAt = convert(e.locationInWindow, from: nil)
+        pressed = index(at: pressAt); moved = false; collapse = false; band = nil
+        let add = e.modifierFlags.contains(.command), more = e.modifierFlags.contains(.shift)
+        before = add || more ? marks : []
+        guard let i = pressed else { return }
+        onPicture = body(i).contains { $0.contains(pressAt) }
+        guard onPicture else { return }
+        if e.clickCount == 2, !add, !more { select(i); onOpen?(items[i]); return }
+        if add { toggle(i) } else if more { select(i, extend: true) } else if marks.count > 1, marks.contains(i) { collapse = true } else { select(i) }
     }
+    override func mouseDragged(with e: NSEvent) {
+        let p = convert(e.locationInWindow, from: nil)
+        if !moved, hypot(p.x - pressAt.x, p.y - pressAt.y) < 5 { return }
+        if pressed != nil, onPicture {
+            if !moved { moved = true; collapse = false; startDrag(e) }
+            return
+        }
+        moved = true
+        let r = NSRect(x: min(p.x, pressAt.x), y: min(p.y, pressAt.y), width: abs(p.x - pressAt.x), height: abs(p.y - pressAt.y))
+        band = r
+        var hit = before
+        for i in range(r) where body(i).contains(where: { $0.intersects(r) }) { hit.insert(i) }
+        mark(hit)
+        if bandLayer.superlayer == nil {
+            bandLayer.borderWidth = 1
+            bandLayer.borderColor = NSColor.controlAccentColor.cgColor
+            bandLayer.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(0.15).cgColor
+            bandLayer.zPosition = 10
+            wantsLayer = true; layer?.addSublayer(bandLayer)
+        }
+        CATransaction.begin(); CATransaction.setDisableActions(true); bandLayer.frame = r; CATransaction.commit()
+        autoscroll(with: e)
+    }
+    override func mouseUp(with e: NSEvent) {
+        bandLayer.removeFromSuperlayer()
+        guard let i = pressed else {
+            if !moved, before.isEmpty, selected >= 0 { select(selected) }
+            if band != nil { finishBand() }
+            return
+        }
+        if band != nil { finishBand() } else if !moved, !onPicture {
+            // Klick neben das Bild, aber in seine Zelle, zählt wie ein Klick darauf
+            if e.modifierFlags.contains(.command) { toggle(i) } else { select(i, extend: e.modifierFlags.contains(.shift)) }
+            if e.clickCount == 2 { onOpen?(items[i]) }
+        } else if collapse { select(i) }
+    }
+    private func finishBand() {
+        band = nil
+        if let f = marks.first { selected = f; anchor = f } else if selected >= 0 { mark([selected]) }
+        onSelect?(current)
+    }
+    override func menu(for e: NSEvent) -> NSMenu? {
+        guard let i = index(at: convert(e.locationInWindow, from: nil)) else { return nil }
+        window?.makeFirstResponder(self)
+        if !marks.contains(i) { select(i) }
+        let m = NSMenu()
+        if !chosen.isEmpty {
+            m.addItem(withTitle: "Verschieben …", action: #selector(MainController.moveChosen), keyEquivalent: "")
+            m.addItem(withTitle: "Löschen", action: #selector(MainController.deleteChosen), keyEquivalent: "")
+            m.addItem(.separator())
+        }
+        m.addItem(withTitle: "Im Finder zeigen", action: #selector(MainController.reveal), keyEquivalent: "")
+        return m
+    }
+
+    // MARK: Ziehen
+
+    private var dropTarget: Int?
+    private func startDrag(_ e: NSEvent) {
+        let c = chosen
+        guard !c.isEmpty else { return }
+        let di: [NSDraggingItem] = c.map { it in
+            let d = NSDraggingItem(pasteboardWriter: it.url as NSURL)
+            let g = ThumbStore.shared.get(it)?.image
+            let f = g.map { min(90 / CGFloat($0.width), 90 / CGFloat($0.height)) } ?? 1
+            let size = g.map { NSSize(width: CGFloat($0.width) * f, height: CGFloat($0.height) * f) } ?? NSSize(width: 60, height: 60)
+            d.setDraggingFrame(NSRect(x: pressAt.x - size.width / 2, y: pressAt.y - size.height / 2, width: size.width, height: size.height),
+                               contents: g.map { NSImage(cgImage: $0, size: size) })
+            return d
+        }
+        let s = beginDraggingSession(with: di, event: e, source: self)
+        s.draggingFormation = .pile
+    }
+    func draggingSession(_ s: NSDraggingSession, sourceOperationMaskFor c: NSDraggingContext) -> NSDragOperation {
+        c == .withinApplication ? .move : .copy      // nach draußen (Finder, Mail) immer nur als Kopie
+    }
+    private func target(_ i: NSDraggingInfo) -> Int? {
+        guard i.draggingSource as? GridView === self, let n = index(at: convert(i.draggingLocation, from: nil)), items[n].isDir else { return nil }
+        return n
+    }
+    private func setTarget(_ n: Int?) {
+        if n == dropTarget { return }
+        for i in [dropTarget, n].compactMap({ $0 }) where items.indices.contains(i) { setNeedsDisplay(rect(i)) }
+        dropTarget = n
+    }
+    override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
+    override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { setTarget(target(s)); return dropTarget == nil ? [] : .move }
+    override func draggingExited(_ s: NSDraggingInfo?) { setTarget(nil) }
+    override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
+        guard let n = target(s) else { return false }
+        let it = items[n]
+        setTarget(nil)
+        DispatchQueue.main.async { self.onDrop?(it) }
+        return true
+    }
+
     override func keyDown(with e: NSEvent) {
         let page = max(1, Int(visibleRect.height / cell.height)) * cols
-        let cmd = e.modifierFlags.contains(.command)
+        let cmd = e.modifierFlags.contains(.command), ext = e.modifierFlags.contains(.shift)
         switch e.keyCode {
-        case 123: select(selected - 1)
-        case 124: select(selected + 1)
-        case 125: if selected + cols < items.count || (selected / cols) < (items.count - 1) / cols { select(selected + cols) }
-        case 126: if cmd { onUp?() } else if selected - cols >= 0 { select(selected - cols) }
-        case 116: select(selected - page)
-        case 121: select(selected + page)
-        case 115: select(0)
-        case 119: select(items.count - 1)
+        case 123: select(selected - 1, extend: ext)
+        case 124: select(selected + 1, extend: ext)
+        case 125: if selected + cols < items.count || (selected / cols) < (items.count - 1) / cols { select(selected + cols, extend: ext) }
+        case 126: if cmd { onUp?() } else if selected - cols >= 0 { select(selected - cols, extend: ext) }
+        case 116: select(selected - page, extend: ext)
+        case 121: select(selected + page, extend: ext)
+        case 115: select(0, extend: ext)
+        case 119: select(items.count - 1, extend: ext)
         case 36, 76, 49: if let it = current { onOpen?(it) }
-        case 51: onUp?()
+        case 51: cmd ? onDelete?() : onUp?()
+        case 117: onDelete?()
+        case 53: if selected >= 0 { select(selected) }
         default:
+            if !cmd, e.charactersIgnoringModifiers?.lowercased() == "v" { onMove?(); return }
             // Namen antippen springt zum ersten passenden Eintrag
             if !cmd, let ch = e.charactersIgnoringModifiers, ch.count == 1, ch.first!.isLetter || ch.first!.isNumber,
                let i = items.firstIndex(where: { $0.name.lowercased().hasPrefix(ch.lowercased()) }) { select(i) } else { super.keyDown(with: e) }
@@ -190,6 +342,8 @@ final class ViewerView: CanvasView {
     var onClose: ((Item?) -> Void)?
     var onEnd: ((Bool) -> Void)?
     var onFolderFlip: ((Bool) -> Void)?
+    var onDelete: (() -> Void)?
+    var onMove: (() -> Void)?
     private let hud = NSTextField(labelWithString: "")
     private var hudOn = true
     private var zoom: CGFloat?           // Bildschirmpunkte je Bildpixel; nil = eingepasst
@@ -240,6 +394,14 @@ final class ViewerView: CanvasView {
     func step(_ d: Int, crossing: Bool = true) {
         direction = d
         if items.indices.contains(index + d) { go(index + d) } else if crossing { onEnd?(d > 0) }
+    }
+    /// Nach Löschen oder Verschieben: gleich das nächste Bild zeigen.
+    func remove(_ gone: Set<String>) {
+        let keep = items.enumerated().filter { !gone.contains($0.element.url.path) }
+        if keep.count == items.count { return }
+        let i = keep.firstIndex { $0.offset >= index } ?? keep.count - 1
+        items = keep.map(\.element)
+        if items.isEmpty { close() } else { go(i) }
     }
     func say(_ s: String) { note = s; update() }
 
@@ -309,6 +471,8 @@ final class ViewerView: CanvasView {
         let cross = !e.isARepeat
         let mod = e.modifierFlags.contains(.command) || e.modifierFlags.contains(.control)
         switch e.keyCode {
+        case 117: if cross { onDelete?() }
+        case 51 where e.modifierFlags.contains(.command): if cross { onDelete?() }
         case 124, 121, 49, 125: if mod { onFolderFlip?(true) } else { step(1, crossing: cross) }
         case 123, 116, 51, 126: if mod { onFolderFlip?(false) } else { step(-1, crossing: cross) }
         case 115: direction = 1; go(0)
@@ -325,6 +489,7 @@ final class ViewerView: CanvasView {
             case "i": hudOn.toggle(); note = nil; update()
             case "l": turns -= 1; offset = .zero; update()
             case "r": turns += 1; offset = .zero; update()
+            case "v": onMove?()
             case "s": toggleSlideshow()
             default: super.keyDown(with: e)
             }

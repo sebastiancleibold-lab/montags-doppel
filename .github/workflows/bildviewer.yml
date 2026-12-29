@@ -23,14 +23,16 @@ jobs:
         with: { path: '${{ runner.temp }}/t/roh', key: testfotos-1, enableCrossOsArchive: true }
       - run: bildviewer/testdaten.sh "$RUNNER_TEMP/t"
       - name: Test und Messung, lokale Platte
+        timeout-minutes: 5
         run: |
           mkdir -p out/lokal
           DURCHBLICK_CACHE=$RUNNER_TEMP/c1 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/lokal"
       - name: Test und Messung, nachgestelltes Netzlaufwerk
+        timeout-minutes: 5
         if: ${{ !cancelled() }}
         run: |
           mkdir -p out/netz
-          DURCHBLICK_SIM_MBPS=60 DURCHBLICK_SIM_MS=4 DURCHBLICK_CACHE=$RUNNER_TEMP/c2 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/netz"
+          DURCHBLICK_EIGENER_PAPIERKORB=$RUNNER_TEMP/papierkorb DURCHBLICK_SIM_MBPS=60 DURCHBLICK_SIM_MS=4 DURCHBLICK_CACHE=$RUNNER_TEMP/c2 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/netz"
       - name: Ergebnisse ins Protokoll
         if: ${{ !cancelled() }}
         run: |
