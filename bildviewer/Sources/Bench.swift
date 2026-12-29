@@ -34,6 +34,17 @@ final class Bench {
             m.window.firstResponder?.keyDown(with: e)
         }
     }
+    /// Mittlere Abweichung zweier Bilder auf 16×16 Punkten (0–255)
+    static func difference(_ a: CGImage, _ b: CGImage) -> Double {
+        func grey(_ i: CGImage) -> [UInt8] {
+            var p = [UInt8](repeating: 0, count: 256)
+            let c = CGContext(data: &p, width: 16, height: 16, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpaceCreateDeviceGray(), bitmapInfo: 0)!
+            c.interpolationQuality = .high; c.draw(i, in: CGRect(x: 0, y: 0, width: 16, height: 16)); c.flush()
+            return p
+        }
+        let x = grey(a), y = grey(b)
+        return abs(Double(a.width) / Double(a.height) - Double(b.width) / Double(b.height)) > 0.1 ? 255 : zip(x, y).reduce(0) { $0 + abs(Double($1.0) - Double($1.1)) } / 256
+    }
     private func check(_ n: String, _ ok: Bool) { say((ok ? "OK      " : "FEHLER  ") + n) }
 
     private func run() {
@@ -132,6 +143,11 @@ final class Bench {
             _ = wait("Formate") { !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
             for it in ui({ m.grid.items }) { check("Format \(it.name)", (ThumbStore.shared.get(it)?.image != nil) == !it.name.contains("kaputt")) }
             shot("7-formate")
+            for it in ui({ m.grid.items }) where it.name.hasPrefix("gedreht") {
+                // Mini-Bild und fertige Vorschau müssen gleich herum liegen
+                guard let a = IO.readHead(it.url, 96 << 10).flatMap({ Pix.embeddedThumb($0) }), let b = ThumbStore.shared.get(it)?.image else { check("Mini-Bild \(it.name)", false); continue }
+                check("Mini-Bild \(it.name) liegt richtig", Self.difference(a, b) < 14)
+            }
         }
         let huge = dir.deletingLastPathComponent().appendingPathComponent("riesig")
         if FileManager.default.fileExists(atPath: huge.path) {

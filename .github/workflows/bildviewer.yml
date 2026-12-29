@@ -27,12 +27,12 @@ jobs:
           mkdir -p out/lokal
           DURCHBLICK_CACHE=$RUNNER_TEMP/c1 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/lokal"
       - name: Test und Messung, nachgestelltes Netzlaufwerk
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           mkdir -p out/netz
           DURCHBLICK_SIM_MBPS=60 DURCHBLICK_SIM_MS=4 DURCHBLICK_CACHE=$RUNNER_TEMP/c2 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/netz"
       - name: Ergebnisse ins Protokoll
-        if: always()
+        if: ${{ !cancelled() }}
         run: |
           cd out; cp ../bildviewer/build/Durchblick.zip . || true
           for f in */*.png; do sips -s format jpeg -s formatOptions 70 -Z 1600 "$f" --out "${f%.png}.jpg" >/dev/null; done

@@ -1,6 +1,5 @@
 import AppKit
 
-let imagesHint = "Leertaste/→ nächstes, ← voriges, ⌘→ nächster Ordner, + − Zoom, 0 einpassen, 1 Originalgröße, F Vollbild, I Infos, R/L drehen, S Diaschau, Esc zurück"
 
 final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     let window: NSWindow
@@ -71,10 +70,12 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         path.font = .systemFont(ofSize: 13, weight: .medium)
         path.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         path.setContentHuggingPriority(.init(1), for: .horizontal)
+        let server = NSButton(title: "QNAP …", target: self, action: #selector(connect))
+        server.bezelStyle = .texturedRounded; server.toolTip = "Mit einer Freigabe der QNAP verbinden (⌘K)"
         let bar = NSStackView(views: [
             button("chevron.left", "Zurück (⌘[)", #selector(goBack)), button("chevron.right", "Vorwärts (⌘])", #selector(goForth)),
             button("arrow.up", "Übergeordneter Ordner (⌘↑)", #selector(goUp)), path, sub, sortBox, size,
-            button("server.rack", "Mit der QNAP verbinden (⌘K)", #selector(connect))])
+            server])
         bar.edgeInsets = NSEdgeInsets(top: 6, left: 10, bottom: 6, right: 10)
 
         grid.thumb = size.doubleValue
@@ -199,8 +200,10 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "de_DE")
         let n = listing.images.count, d = listing.dirs.count
         let bytes = listing.images.reduce(Int64(0)) { $0 + $1.size }
-        status.stringValue = "\(f.string(from: n as NSNumber)!) \(n == 1 ? "Bild" : "Bilder") (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))"
-            + (d > 0 ? ", \(d) Ordner" : "") + "     Eingabetaste öffnet, Rücktaste geht einen Ordner hoch"
+        var parts: [String] = []
+        if n > 0 || d == 0 { parts.append("\(f.string(from: n as NSNumber)!) \(n == 1 ? "Bild" : "Bilder")" + (n > 0 ? " (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))" : "")) }
+        if d > 0 { parts.append("\(d) Ordner") }
+        status.stringValue = parts.joined(separator: ", ") + "     Eingabetaste öffnet, Rücktaste geht einen Ordner hoch"
     }
     /// Alle Bilder unterhalb des Ordners; erscheint stückweise, während noch gelesen wird.
     private func readDeep(_ root: URL, _ t: Int) {

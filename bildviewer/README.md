@@ -1,0 +1,12 @@
+# Durchblick
+
+Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum und Vorschau links, Miniaturen rechts, Bild groß mit Eingabetaste oder Doppelklick. Zeigt nur an, ändert und löscht keine Dateien.
+
+- Bauen: `./build.sh` (Xcode Command Line Tools genügen) erzeugt `build/Durchblick.app` für Intel und Apple Silicon, ab macOS 11. GitHub Actions baut und testet bei jedem Push auf einem Arbeitszweig.
+- Selbsttest mit Messung: `Durchblick --messen <Bilderordner> <Ausgabeordner>`. `DURCHBLICK_SIM_MBPS` und `DURCHBLICK_SIM_MS` stellen ein Netzlaufwerk nach.
+
+## Warum es schnell ist
+- Ordner werden im Hintergrund in einem Rutsch gelesen; schon besuchte erscheinen sofort und werden dann nachgeprüft.
+- Vorschauen: erst das Mini-Bild der Kamera aus den ersten 96 KB, dann die scharfe Fassung. Fertige liegen in `~/Library/Caches/de.leibold.durchblick` (höchstens 2 GB).
+- Die nächsten fünf Bilder und das vorige werden in Bildschirmgröße vorausgeladen, die volle Auflösung erst beim Zoomen.
+- Bei jedem Scrollen oder Blättern wird die Warteliste ersetzt, Überholtes wird nicht mehr begonnen.

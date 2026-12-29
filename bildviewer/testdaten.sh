@@ -33,6 +33,18 @@ for o in 1...8 { write(raw[6], F.appendingPathComponent("gedreht\(o).jpg"), .jpe
 try! Data("kein Bild".utf8).write(to: F.appendingPathComponent("kaputt.jpg"))
 S
 swiftc -O "$T/mk.swift" -o "$T/mk" && "$T/mk" "$T"
+# Mini-Bild so einbetten, wie es Kameras tun (EXIF IFD1); ImageIO schreibt es bei JPEG nicht dorthin
+python3 -m venv "$T/v" && "$T/v/bin/pip" -q install pillow piexif
+cat > "$T/mini.py" <<'P'
+import sys, glob, io, piexif
+from concurrent.futures import ThreadPoolExecutor
+from PIL import Image
+def f(p):
+    im = Image.open(p); im.draft("RGB", (640, 480)); im = im.convert("RGB"); im.thumbnail((160, 120)); b = io.BytesIO(); im.save(b, "JPEG", quality=80)
+    e = piexif.load(p); e["1st"] = {piexif.ImageIFD.Compression: 6}; e["thumbnail"] = b.getvalue(); piexif.insert(piexif.dump(e), p)
+list(ThreadPoolExecutor(4).map(f, glob.glob(sys.argv[1] + "/fotos/*/*.jpg") + glob.glob(sys.argv[1] + "/formate/gedreht*.jpg")))
+P
+"$T/v/bin/python" "$T/mini.py" "$T"
 S=$(ls "$T"/fotos/*Garda*/*.jpg | head -1)
 for i in $(seq 10000); do ln "$S" "$T/riesig/DSC_$i.jpg"; done
 du -sh "$T"/fotos; ls -la "$T"/formate | head -30
