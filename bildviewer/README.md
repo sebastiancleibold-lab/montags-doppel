@@ -26,5 +26,8 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 - Mehrere Dateien: ein Name plus laufende Nummer, mit Vorschau. Zusammengehörige Dateien (NEF und JPG) bekommen dieselbe Nummer.
 - Ordner auch per Rechtsklick im Baum. Vorhandene Namen werden nie überschrieben, ⌘Z macht rückgängig.
 
+## Eine Ebene höher
+- Erste Kachel „…“ (ein Klick), Rücktaste, ⌘↑ oder ein Teil der Pfadzeile oben. Ausgewählte Dateien lassen sich auf die Kachel ziehen und landen dann im übergeordneten Ordner.
+
 ## Kacheln
 - Umschalter quadratisch oder Hochformat, für Bilder und PDF. Vorschauen sind immer unbeschnitten, die Wahl bleibt gespeichert.

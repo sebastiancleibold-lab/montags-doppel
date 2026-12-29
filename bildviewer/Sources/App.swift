@@ -9,7 +9,8 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     let preview = PreviewView(frame: .zero)
     private let gridScroll = NSScrollView()
     private let split = NSSplitView(), leftSplit = NSSplitView()
-    private let path = NSTextField(labelWithString: ""), status = NSTextField(labelWithString: ""), info = NSTextField(labelWithString: "")
+    let path = PathBar()
+    private let status = NSTextField(labelWithString: ""), info = NSTextField(labelWithString: "")
     private let sortBox = NSPopUpButton(), size = NSSlider(), sub = NSButton(checkboxWithTitle: "Mit Unterordnern", target: nil, action: nil)
     private let moveButton = NSButton(title: "Verschieben …  V", target: nil, action: nil), deleteButton = NSButton(title: "Löschen  ⌘⌫", target: nil, action: nil)
     private let shape: NSSegmentedControl = { let s = NSSegmentedControl(); s.segmentCount = 2; s.trackingMode = .selectOne; return s }()
@@ -70,8 +71,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         size.target = self; size.action = #selector(resize)
         size.widthAnchor.constraint(equalToConstant: 110).isActive = true
         sub.target = self; sub.action = #selector(toggleSub)
-        path.lineBreakMode = .byTruncatingHead
-        path.font = .systemFont(ofSize: 13, weight: .medium)
+        path.onOpen = { [unowned self] u in openAbove(u) }
         path.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         path.setContentHuggingPriority(.init(1), for: .horizontal)
         for (i, tall) in [false, true].enumerated() {
@@ -103,7 +103,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             editAfterLoad = u.lastPathComponent
             go(u.deletingLastPathComponent(), select: u.lastPathComponent)
         }
-        grid.onDrop = { [unowned self] it in move(grid.chosen, to: it.url) }
+        grid.onDrop = { [unowned self] u in move(grid.chosen, to: u) }
         viewer.onDelete = { [unowned self] in deleteChosen() }
         viewer.onMove = { [unowned self] in moveChosen() }
         tree.onDrop = { [unowned self] u in move(grid.chosen, to: u) }
@@ -187,7 +187,8 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         UserDefaults.standard.set(u.path, forKey: "last")
         token += 1
         let t = token
-        path.stringValue = u.path
+        path.show(u)
+        grid.up = u.path == "/" ? nil : u.deletingLastPathComponent()
         window.title = u.lastPathComponent + " – Durchblick"
         tree.reveal(u)
         if let l = known ?? (deep ? nil : cache[u.path]) { apply(l, select: select, open: open) } else {
@@ -607,6 +608,12 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
     @objc func goBack() { if let u = back.popLast() { let from = folder; forth.append(from); go(u, history: false, select: from.lastPathComponent) } }
     @objc func goForth() { if let u = forth.popLast() { back.append(folder); go(u, history: false) } }
+    /// Eine Ebene des Pfads öffnen; dort ist der Ordner markiert, aus dem man kommt.
+    private func openAbove(_ u: URL) {
+        let base = u.path == "/" ? "/" : u.path + "/"
+        guard folder.path.hasPrefix(base) else { return go(u) }
+        go(u, select: folder.path.dropFirst(base.count).split(separator: "/").first.map(String.init))
+    }
     @objc func goUp() { if folder.path != "/" { go(folder.deletingLastPathComponent(), select: folder.lastPathComponent) } }
     @objc func nextFolder() { flip(true) }
     @objc func prevFolder() { flip(false) }

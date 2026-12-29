@@ -155,7 +155,35 @@ final class Bench {
         usleep(400_000); shot("11-ziehen"); mouse(.leftMouseUp, to)
         usleep(1_500_000); idle("Ziehen")
         say((sums(z).count == 3 ? "OK      " : "HINWEIS ") + "Ziehen mit der Maus auf einen Ordner: \(sums(z).count - 1) von 2 angekommen")
+        climb(a)
         try? fm.removeItem(at: base)
+    }
+    /// Eine Ebene höher: Kachel „…“ und Pfadzeile, mit echter Maus.
+    private func climb(_ a: URL) {
+        func open() { ui { m.go(a) }; _ = wait("Unterordner") { !m.grid.loading && m.folder.path == a.path && !m.grid.items.isEmpty }; usleep(900_000) }
+        func click(_ p: CGPoint, _ n: Int64 = 1) {
+            for t in [CGEventType.mouseMoved, .leftMouseDown, .leftMouseUp] {
+                let e = CGEvent(mouseEventSource: nil, mouseType: t, mouseCursorPosition: p, mouseButton: .left)
+                e?.setIntegerValueField(.mouseEventClickState, value: n); e?.post(tap: .cghidEventTap); usleep(30_000)
+            }
+        }
+        let parent = a.deletingLastPathComponent()
+        open()
+        check("Kachel „…“ steht vor dem ersten Eintrag", ui { m.grid.up?.path == parent.path && m.grid.rect(-1).minX < m.grid.rect(0).minX && m.grid.rect(-1).minY == m.grid.rect(0).minY })
+        ui { m.grid.selectAll(nil) }
+        check("Alles auswählen lässt die Kachel „…“ aus", ui { m.grid.chosen.count == m.grid.items.count && !m.grid.marks.contains(-1) })
+        shot("21-ebene-hoeher")
+        let p = ui { center(-1) }
+        click(p); click(p, 2); usleep(1_200_000)
+        check("Doppelklick auf „…“: genau eine Ebene höher, Ordner markiert", ui { m.folder.path == parent.path && m.grid.current?.name == a.lastPathComponent })
+        open()
+        let q = ui { () -> CGPoint in
+            let s = m.path.spots[max(0, m.path.spots.count - 3)].rect
+            let w = m.window.convertPoint(toScreen: m.path.convert(NSPoint(x: s.midX, y: s.midY), to: nil))
+            return CGPoint(x: w.x, y: NSScreen.screens[0].frame.height - w.y)
+        }
+        click(q); usleep(1_200_000)
+        check("Klick in die Pfadzeile: zwei Ebenen höher, Ordner markiert", ui { m.folder.path == parent.deletingLastPathComponent().path && m.grid.current?.name == parent.lastPathComponent })
     }
     /// Umbenennen: einzeln am Namen, Konflikt, Groß/Klein, Serie, Ordner; jeweils mit Rückgängig.
     private func naming(_ a: URL) {

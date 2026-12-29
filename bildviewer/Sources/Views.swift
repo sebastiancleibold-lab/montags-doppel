@@ -10,7 +10,11 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
     var onMove: (() -> Void)?
     var onRename: (() -> Void)?
     var onNamed: ((Item, String) -> String?)?    // Rückgabe: Grund, warum es nicht geht
-    var onDrop: ((Item) -> Void)?            // Auswahl auf eine Ordnerkachel gezogen
+    var onDrop: ((URL) -> Void)?             // Auswahl auf eine Ordnerkachel gezogen
+    /// Übergeordneter Ordner: Kachel „…“ ganz vorne. Sie gehört nicht zu `items` und hat die Nummer -1,
+    /// lässt sich also weder auswählen noch umbenennen oder löschen.
+    var up: URL? { didSet { if (up == nil) != (oldValue == nil) { relayout() }; needsDisplay = true } }
+    private var lead: Int { up == nil ? 0 : 1 }
     /// Ausgewählte Bilder; Ordner lassen sich bewusst nicht verschieben oder löschen.
     var chosen: [Item] { marks.filter { items.indices.contains($0) }.map { items[$0] }.filter { !$0.isDir } }
     var thumb: CGFloat = 170 { didSet { relayout(); scrollToSelection() } }
@@ -53,17 +57,18 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         let w = sv.contentSize.width
         cols = max(1, Int(w / cell.width))
         left = max(0, (w - CGFloat(cols) * cell.width) / 2)
-        let rows = (items.count + cols - 1) / cols
+        let rows = (items.count + lead + cols - 1) / cols
         setFrameSize(NSSize(width: w, height: max(sv.contentSize.height, CGFloat(rows) * cell.height + 8)))
         needsDisplay = true
         visibleChanged()
     }
     func rect(_ i: Int) -> NSRect {
-        NSRect(x: left + CGFloat(i % cols) * cell.width, y: 4 + CGFloat(i / cols) * cell.height, width: cell.width, height: cell.height)
+        let n = i + lead
+        return NSRect(x: left + CGFloat(n % cols) * cell.width, y: 4 + CGFloat(n / cols) * cell.height, width: cell.width, height: cell.height)
     }
     private func range(_ r: NSRect) -> Range<Int> {
-        let a = max(0, Int((r.minY - 4) / cell.height)) * cols
-        let b = (max(0, Int((r.maxY - 4) / cell.height)) + 1) * cols
+        let a = max(0, max(0, Int((r.minY - 4) / cell.height)) * cols - lead)
+        let b = (max(0, Int((r.maxY - 4) / cell.height)) + 1) * cols - lead
         return min(a, items.count)..<min(max(a, b), items.count)
     }
     var visibleItems: [Item] { items[range(visibleRect)].filter { !$0.isDir } }
@@ -84,9 +89,10 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
     override func draw(_ dirty: NSRect) {
         guard let c = NSGraphicsContext.current?.cgContext else { return }
         NSColor.textBackgroundColor.setFill(); dirty.fill()
+        if let u = up, rect(-1).intersects(dirty) { drawUp(u) }
         if items.isEmpty {
             let s = loading ? "Wird gelesen …" : "Keine Bilder in diesem Ordner"
-            (s as NSString).draw(at: NSPoint(x: 24, y: 24), withAttributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor])
+            (s as NSString).draw(at: up == nil ? NSPoint(x: 24, y: 24) : NSPoint(x: rect(-1).maxX + 16, y: rect(-1).minY + tile / 2), withAttributes: [.font: NSFont.systemFont(ofSize: 14), .foregroundColor: NSColor.secondaryLabelColor])
             return
         }
         let focus = window?.firstResponder === self
@@ -126,6 +132,23 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
                 .font: NSFont.systemFont(ofSize: 11), .paragraphStyle: ps,
                 .foregroundColor: sel && focus ? NSColor.alternateSelectedControlTextColor : NSColor.labelColor])
         }
+    }
+    private func drawUp(_ u: URL) {
+        let r = rect(-1), box = NSRect(x: r.minX + 8, y: r.minY + 8, width: thumb, height: tile)
+        if dropTarget == -1 {
+            NSColor.controlAccentColor.withAlphaComponent(0.3).setFill()
+            NSBezierPath(roundedRect: r.insetBy(dx: 2, dy: 2), xRadius: 7, yRadius: 7).fill()
+        }
+        let f = box.insetBy(dx: thumb * 0.2, dy: (tile - thumb * 0.48) / 2), d = f.width * 0.11
+        Self.drawFolder(in: f)
+        NSColor.white.setFill()
+        for k in 0..<3 {
+            let x = f.midX + CGFloat(k - 1) * d * 1.8 - d / 2
+            NSBezierPath(ovalIn: NSRect(x: x, y: f.minY + f.height * 0.61 - d / 2, width: d, height: d)).fill()
+        }
+        let ps = NSMutableParagraphStyle(); ps.alignment = .center; ps.lineBreakMode = .byTruncatingMiddle
+        ("↑ " + PathBar.title(u) as NSString).draw(in: NSRect(x: r.minX + 6, y: box.maxY + 4, width: r.width - 12, height: 16), withAttributes: [
+            .font: NSFont.systemFont(ofSize: 11), .paragraphStyle: ps, .foregroundColor: NSColor.secondaryLabelColor])
     }
     /// Selbst gezeichnet: Das Ordnersymbol des Systems wird beim ersten Mal über einen Systemdienst geholt und kann die Oberfläche anhalten.
     private static func drawFolder(in r: NSRect) {
@@ -220,10 +243,11 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
     // MARK: Maus
 
     private var pressAt = NSPoint.zero, pressed: Int?, onPicture = false, collapse = false, moved = false
-    private var soleBefore: Int?
+    private var soleBefore: Int?, upPressed = false
     private var band: NSRect?, before = IndexSet()
     private let bandLayer = CALayer()
 
+    private func onUpTile(_ p: NSPoint) -> Bool { up != nil && rect(-1).contains(p) }
     private func index(at p: NSPoint) -> Int? { range(NSRect(x: 0, y: p.y, width: 1, height: 1)).first { rect($0).contains(p) } }
     /// Bild und Name; der leere Rand der Zelle gehört dem Auswahlrahmen.
     private func body(_ i: Int) -> [NSRect] {
@@ -238,6 +262,8 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         if editor != nil { endEdit(keep: true); if editor != nil { return } }       // daneben klicken übernimmt, wie im Finder
         window?.makeFirstResponder(self)
         pressAt = convert(e.locationInWindow, from: nil)
+        upPressed = onUpTile(pressAt)
+        if upPressed { return }
         pressed = index(at: pressAt); moved = false; collapse = false; band = nil
         let add = e.modifierFlags.contains(.command), more = e.modifierFlags.contains(.shift)
         before = add || more ? marks : []
@@ -249,6 +275,7 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         if add { toggle(i) } else if more { select(i, extend: true) } else if marks.count > 1, marks.contains(i) { collapse = true } else { select(i) }
     }
     override func mouseDragged(with e: NSEvent) {
+        if upPressed { return }
         let p = convert(e.locationInWindow, from: nil)
         if !moved, hypot(p.x - pressAt.x, p.y - pressAt.y) < 5 { return }
         if pressed != nil, onPicture {
@@ -272,6 +299,12 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         autoscroll(with: e)
     }
     override func mouseUp(with e: NSEvent) {
+        if upPressed {
+            // Ein Klick genügt; der zweite eines Doppelklicks darf nicht noch eine Ebene höher springen
+            upPressed = false
+            if e.clickCount == 1, onUpTile(convert(e.locationInWindow, from: nil)) { onUp?() }
+            return
+        }
         bandLayer.removeFromSuperlayer()
         guard let i = pressed else {
             if !moved, before.isEmpty, selected >= 0 { select(selected) }
@@ -330,22 +363,24 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         c == .withinApplication ? .move : .copy      // nach draußen (Finder, Mail) immer nur als Kopie
     }
     private func target(_ i: NSDraggingInfo) -> Int? {
-        guard i.draggingSource as? GridView === self, let n = index(at: convert(i.draggingLocation, from: nil)), items[n].isDir else { return nil }
+        guard i.draggingSource as? GridView === self else { return nil }
+        let p = convert(i.draggingLocation, from: nil)
+        if onUpTile(p) { return -1 }
+        guard let n = index(at: p), items[n].isDir else { return nil }
         return n
     }
     private func setTarget(_ n: Int?) {
         if n == dropTarget { return }
-        for i in [dropTarget, n].compactMap({ $0 }) where items.indices.contains(i) { setNeedsDisplay(rect(i)) }
+        for i in [dropTarget, n].compactMap({ $0 }) where i == -1 || items.indices.contains(i) { setNeedsDisplay(rect(i)) }
         dropTarget = n
     }
     override func draggingEntered(_ s: NSDraggingInfo) -> NSDragOperation { draggingUpdated(s) }
     override func draggingUpdated(_ s: NSDraggingInfo) -> NSDragOperation { setTarget(target(s)); return dropTarget == nil ? [] : .move }
     override func draggingExited(_ s: NSDraggingInfo?) { setTarget(nil) }
     override func performDragOperation(_ s: NSDraggingInfo) -> Bool {
-        guard let n = target(s) else { return false }
-        let it = items[n]
+        guard let n = target(s), let u = n == -1 ? up : items[n].url else { return false }
         setTarget(nil)
-        DispatchQueue.main.async { self.onDrop?(it) }
+        DispatchQueue.main.async { self.onDrop?(u) }
         return true
     }
 
@@ -356,7 +391,7 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         switch e.keyCode {
         case 123: select(selected - 1, extend: ext)
         case 124: select(selected + 1, extend: ext)
-        case 125: if selected + cols < items.count || (selected / cols) < (items.count - 1) / cols { select(selected + cols, extend: ext) }
+        case 125: if selected + cols < items.count || (selected + lead) / cols < (items.count - 1 + lead) / cols { select(selected + cols, extend: ext) }
         case 126: if cmd { onUp?() } else if selected - cols >= 0 { select(selected - cols, extend: ext) }
         case 116: select(selected - page, extend: ext)
         case 121: select(selected + page, extend: ext)
@@ -375,6 +410,77 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
                let i = items.firstIndex(where: { $0.name.lowercased().hasPrefix(ch.lowercased()) }) { select(i) } else { super.keyDown(with: e) }
         }
     }
+}
+
+/// Anklickbarer Pfad: Fotos › 2026 › Tegernsee. Reicht der Platz nicht, werden die obersten Ebenen zu „…“.
+final class PathBar: NSView {
+    private(set) var parts: [(title: String, url: URL)] = []
+    private(set) var spots: [(rect: NSRect, index: Int, text: String)] = []
+    private var hover: Int?
+    var onOpen: ((URL) -> Void)?
+    private static let gap: CGFloat = 16
+    private static let plain = NSFont.systemFont(ofSize: 13), strong = NSFont.systemFont(ofSize: 13, weight: .semibold)
+
+    static func title(_ u: URL) -> String { u.path == "/" ? "Mac" : u.path == "/Volumes" ? "Laufwerke" : u.lastPathComponent }
+    /// Beginnt bei der Freigabe oder beim eigenen Benutzerordner, sonst ganz oben.
+    func show(_ u: URL) {
+        var all = [u]
+        let home = NSHomeDirectory()
+        while let p = all.first, p.path != "/", p.path != home, p.deletingLastPathComponent().path != "/Volumes" { all.insert(p.deletingLastPathComponent(), at: 0) }
+        parts = all.map { (Self.title($0), $0) }
+        hover = nil; toolTip = u.path
+        place()
+    }
+    private func width(_ i: Int) -> CGFloat {
+        let f = i == parts.count - 1 ? Self.strong : Self.plain
+        return ceil((parts[i].title as NSString).size(withAttributes: [.font: f]).width)
+    }
+    private func place() {
+        spots = []; needsDisplay = true
+        guard !parts.isEmpty else { return }
+        var first = parts.count - 1, sum = width(first)
+        while first > 0 {
+            let w = width(first - 1) + Self.gap
+            let dots: CGFloat = first > 1 ? 14 + Self.gap : 0
+            if sum + w + dots > bounds.width { break }
+            sum += w; first -= 1
+        }
+        var x: CGFloat = 0
+        if first > 0 { spots.append((NSRect(x: 0, y: 0, width: 14, height: bounds.height), first - 1, "…")); x = 14 + Self.gap }
+        for i in first..<parts.count {
+            let w = min(width(i), max(0, bounds.width - x))
+            spots.append((NSRect(x: x, y: 0, width: w, height: bounds.height), i, parts[i].title))
+            x += w + Self.gap
+        }
+    }
+    override var intrinsicContentSize: NSSize { NSSize(width: 60, height: 22) }
+    override func setFrameSize(_ s: NSSize) { super.setFrameSize(s); place() }
+    override func draw(_ dirty: NSRect) {
+        let ps = NSMutableParagraphStyle(); ps.lineBreakMode = .byTruncatingMiddle
+        let y = (bounds.height - 17) / 2
+        for (k, s) in spots.enumerated() {
+            let last = s.index == parts.count - 1
+            let color: NSColor = last ? .labelColor : hover == k ? .controlAccentColor : .secondaryLabelColor
+            var a: [NSAttributedString.Key: Any] = [.font: last ? Self.strong : Self.plain, .paragraphStyle: ps, .foregroundColor: color]
+            if hover == k, !last { a[.underlineStyle] = NSUnderlineStyle.single.rawValue }
+            (s.text as NSString).draw(in: NSRect(x: s.rect.minX, y: y, width: s.rect.width + 1, height: 17), withAttributes: a)
+            if !last { ("›" as NSString).draw(at: NSPoint(x: s.rect.maxX + 5, y: y), withAttributes: [.font: Self.plain, .foregroundColor: NSColor.tertiaryLabelColor]) }
+        }
+    }
+    private func spot(_ e: NSEvent) -> Int? {
+        let p = convert(e.locationInWindow, from: nil)
+        return spots.firstIndex { $0.rect.insetBy(dx: -4, dy: 0).contains(p) && $0.index < parts.count - 1 }
+    }
+    private func setHover(_ h: Int?) { if h != hover { hover = h; needsDisplay = true } }
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self))
+    }
+    override func mouseMoved(with e: NSEvent) { setHover(spot(e)) }
+    override func mouseExited(with e: NSEvent) { setHover(nil) }
+    override func mouseDown(with e: NSEvent) { setHover(spot(e)) }
+    override func mouseUp(with e: NSEvent) { if e.clickCount == 1, let k = spot(e) { onOpen?(parts[spots[k].index].url) } }
 }
 
 /// Zeigt ein Bild über die Grafikkarte; Zoomen und Schieben kosten dadurch keine Rechenzeit.
