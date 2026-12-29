@@ -283,6 +283,30 @@ final class Bench {
                 check("Mini-Bild \(it.name) liegt richtig", Self.difference(a, b) < 14)
             }
         }
+        let raws = dir.deletingLastPathComponent().appendingPathComponent("roh-echt")
+        if let l = try? FS.list(raws), !l.images.isEmpty {
+            for it in l.images {
+                let a = now(), r = RawPreview.read(it), b = now()
+                let s = IO.source(it, whole: false).flatMap { Pix.decode($0, max: 1920) }, c = now()
+                say("Datei \(it.name) (\(it.size / 1_000_000) MB): eingebettet " + (r.map { "\($0.width)x\($0.height), \($0.jpeg.count / 1024) KB, Drehung \($0.orientation)" } ?? "keins")
+                    + " in \(Int(b - a)) ms, Gegenprobe über macOS " + (s.map { "\($0.width)x\($0.height)" } ?? "nein") + " in \(Int(c - b)) ms")
+            }
+            ui { m.go(raws) }
+            _ = wait("Rohdaten") { !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
+            shot("14-rohdaten")
+            for it in ui({ m.grid.items }) {
+                let mine = ThumbStore.shared.get(it)?.image, sys = IO.source(it, whole: false).flatMap { Pix.decode($0, max: 400) }
+                check("Format \(it.name): Vorschau", mine != nil)
+                if let mine, let sys { say("        Abweichung zu macOS \(Int(Self.difference(mine, sys))), Lage " + ((mine.width > mine.height) == (sys.width > sys.height) ? "gleich" : "ANDERS")) }
+                let a = now()
+                ui { m.openViewer(it) }
+                _ = wait("groß \(it.name)") { m.viewer.isSharp || PictureStore.shared.isBroken(it) }
+                say("        groß nach \(Int(now() - a)) ms: " + ui { PictureStore.shared.get(it)?.info ?? "NICHT LESBAR" })
+                check("Format \(it.name): groß", ui { PictureStore.shared.get(it) != nil })
+                shot("15-" + it.name.replacingOccurrences(of: ".", with: "-"))
+                key(53, "\u{1b}")
+            }
+        }
         let huge = dir.deletingLastPathComponent().appendingPathComponent("riesig")
         if FileManager.default.fileExists(atPath: huge.path) {
             let a = now()

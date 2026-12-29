@@ -155,7 +155,7 @@ enum IO {
     private static var lineFree = Date.distantPast
 
     static func simulateRoundTrip() { if simLatency > 0 { Thread.sleep(forTimeInterval: simLatency) } }
-    private static func simulate(_ bytes: Int) {
+    static func simulate(_ bytes: Int) {
         guard simMBps > 0 else { return }
         lock.lock()
         let start = max(lineFree, Date())
@@ -215,10 +215,10 @@ enum Pix {
         return c.makeImage()
     }
 
-    static func decode(_ src: CGImageSource, max: Int, always: Bool = true) -> CGImage? {
+    static func decode(_ src: CGImageSource, max: Int, always: Bool = true, turn: Bool = true) -> CGImage? {
         let o: [CFString: Any] = [
             (always ? kCGImageSourceCreateThumbnailFromImageAlways : kCGImageSourceCreateThumbnailFromImageIfAbsent): true,
-            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceCreateThumbnailWithTransform: turn,
             kCGImageSourceThumbnailMaxPixelSize: max,
             kCGImageSourceShouldCacheImmediately: true,
         ]

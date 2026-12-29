@@ -95,7 +95,9 @@ final class ThumbStore {
         if get(it)?.sharp == true { return }
         if get(it) == nil, fromDisk(it) { return }
         var img: CGImage?
-        if let s = IO.source(it, whole: it.isJPEG) {
+        if let r = RawPreview.read(it), let s = CGImageSourceCreateWithData(r.jpeg as CFData, nil), let i = Pix.decode(s, max: Self.px, turn: false) {
+            img = Pix.render(i, orientation: r.orientation)
+        } else if let s = IO.source(it, whole: it.isJPEG) {
             if !it.isJPEG { img = Pix.decode(s, max: Self.px, always: false) }
             if img == nil || max(img!.width, img!.height) < 240 { img = Pix.decode(s, max: Self.px) ?? img }
         }
@@ -197,9 +199,19 @@ final class PictureStore {
     }
     private func load(_ it: Item, full: Bool) {
         if let p = get(it), p.isFull || !full { return }
-        guard let s = IO.source(it, whole: true),
-              let img = Pix.decode(s, max: full ? 16000 : maxPx),
-              let r = Pix.render(img, space: space) else { put(it, nil); return }
+        // Rohdaten: das mitgelieferte JPEG der Kamera; nur wenn es deutlich kleiner als das Foto ist, beim Zoomen die Rohdaten selbst
+        let raw = RawPreview.read(it)
+        let header = raw == nil ? nil : CGImageSourceCreateWithURL(it.url as CFURL, nil)
+        var made: CGImage?
+        if let raw, let s = CGImageSourceCreateWithData(raw.jpeg as CFData, nil) {
+            let hp = header.flatMap { CGImageSourceCopyPropertiesAtIndex($0, 0, nil) as? [CFString: Any] }
+            let rawSide = max(hp?[kCGImagePropertyPixelWidth] as? Int ?? 0, hp?[kCGImagePropertyPixelHeight] as? Int ?? 0)
+            if !full || max(raw.width, raw.height) * 10 >= rawSide * 9 {
+                made = Pix.decode(s, max: full ? 16000 : maxPx, turn: false).flatMap { Pix.render($0, orientation: raw.orientation, space: space) }
+            }
+        }
+        guard let s = made != nil ? header : IO.source(it, whole: !RawPreview.exts.contains(it.ext)),
+              let r = made ?? Pix.decode(s, max: full ? 16000 : maxPx).flatMap({ Pix.render($0, space: space) }) else { put(it, nil); return }
         let pr = CGImageSourceCopyPropertiesAtIndex(s, 0, nil) as? [CFString: Any] ?? [:]
         var w = pr[kCGImagePropertyPixelWidth] as? CGFloat ?? CGFloat(r.width)
         var h = pr[kCGImagePropertyPixelHeight] as? CGFloat ?? CGFloat(r.height)

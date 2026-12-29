@@ -437,18 +437,20 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         binRemind = binRemind || remind
         if binTimer != nil { return }           // mehrere Löschungen kurz hintereinander: nur einmal zählen
         binTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [self] _ in
-            io.async {
+            let r = binRemind
+            binTimer = nil; binRemind = false; binCount += 1
+            let n = binCount
+            FileOps.shared.queue.async {            // nach den laufenden Dateiaktionen, damit die Zahl stimmt
                 let b = FileOps.bins()
                 DispatchQueue.main.async { [self] in
-                    let r = binRemind
-                    binTimer = nil; binRemind = false
+                    guard n == binCount || r else { return }
                     tree.show(b)
                     if r { b.filter { $0.oldFiles > 0 }.forEach(remindOld) }
                 }
             }
         }
     }
-    private var binTimer: Timer?, binRemind = false
+    private var binTimer: Timer?, binRemind = false, binCount = 0
     /// Höchstens einmal am Tag je Laufwerk. Gelöscht wird nur auf ausdrücklichen Klick.
     private func remindOld(_ b: FileOps.Bin) {
         let key = "remind " + b.volume.path, d = UserDefaults.standard

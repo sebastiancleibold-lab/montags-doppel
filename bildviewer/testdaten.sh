@@ -48,3 +48,30 @@ P
 S=$(ls "$T"/fotos/*Garda*/*.jpg | head -1)
 for i in $(seq 10000); do ln "$S" "$T/riesig/DSC_$i.jpg"; done
 du -sh "$T"/fotos; ls -la "$T"/formate | head -30
+
+# Echte Kameradateien (raw.pixls.us, CC0) und PSD
+D="$T/roh/echt"; mkdir -p "$D" "$T/roh-echt"
+hole() { # Hersteller Modell Endung Ziel
+  [ -s "$D/$4" ] && return
+  B="https://raw.pixls.us/data/$1/$2/"
+  F=$(curl -sfL --max-time 30 "$B" | grep -oiE "href=\"[^\"]+\.$3\"" | head -1 | cut -d'"' -f2) || true
+  echo "$1 $2: ${F:-nichts gefunden}"
+  case "$F" in "") return;; http*) U="$F";; /*) U="https://raw.pixls.us$F";; *) U="$B$F";; esac
+  curl -sfL --max-time 120 -o "$D/$4.part" "$U" && mv "$D/$4.part" "$D/$4"
+}
+hole Nikon D750 nef nikon-d750.nef & hole Nikon D90 nef nikon-d90.nef & hole Nikon "Z%206" nef nikon-z6.nef &
+hole Nikon D850 nef nikon-d850.nef & hole Apple "iPhone%2012%20Pro" dng iphone-proraw.dng & hole Apple "iPhone%2014%20Pro" dng iphone14-proraw.dng & wait
+cp "$D"/*.nef "$D"/*.dng "$T/roh-echt/" 2>/dev/null || true
+cat > "$T/psd.swift" <<'S'
+import Foundation
+import ImageIO
+let a = CommandLine.arguments
+let s = CGImageSourceCreateWithURL(URL(fileURLWithPath: a[1]) as CFURL, nil)!
+let o = CGImageDestinationCreateWithURL(URL(fileURLWithPath: a[2]) as CFURL, "com.adobe.photoshop-image" as CFString, 1, nil)!
+CGImageDestinationAddImage(o, CGImageSourceCreateImageAtIndex(s, 0, nil)!, nil)
+print("PSD", CGImageDestinationFinalize(o))
+S
+swiftc "$T/psd.swift" -o "$T/psd" && "$T/psd" "$S" "$T/roh-echt/foto.psd"
+# PSD mit Ebenen, geschrieben mit derselben Bibliothek wie im Editor Bildwerk
+node "$(dirname "$0")/ebenen-psd.js" "$T/roh-echt/ebenen.psd" || echo "Ebenen-PSD nicht erzeugt"
+ls -la "$T/roh-echt"
