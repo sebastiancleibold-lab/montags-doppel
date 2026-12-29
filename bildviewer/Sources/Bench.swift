@@ -173,6 +173,9 @@ final class Bench {
         ui { m.grid.selectAll(nil) }
         check("Alles auswählen lässt die Kachel „…“ aus", ui { m.grid.chosen.count == m.grid.items.count && !m.grid.marks.contains(-1) })
         shot("21-ebene-hoeher")
+        ui { m.grid.select(1) }; key(124, "", .shift); key(124, "", .shift)
+        ui { m.grid.show(m.grid.items, select: 0, keep: true) }; key(124, "", .shift)
+        check("Auffrischen der Liste behält die Mehrfachauswahl", ui { m.grid.marks == IndexSet(1...4) })
         let p = ui { center(-1) }
         click(p); click(p, 2); usleep(1_200_000)
         check("Doppelklick auf „…“: genau eine Ebene höher, Ordner markiert", ui { m.folder.path == parent.path && m.grid.current?.name == a.lastPathComponent })

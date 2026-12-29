@@ -209,7 +209,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
                     // Nach dem Sofort-Zeigen nur neu aufbauen, wenn sich wirklich etwas geändert hat
                     if shown, l.images.map(\.key) == listing.images.map(\.key), l.dirs.map(\.name) == listing.dirs.map(\.name) { return }
                     let keep = shown ? (grid.current?.name) : select
-                    apply(l, select: keep, open: shown ? nil : open)
+                    apply(l, select: keep, open: shown ? nil : open, keep: shown)
                 case .failure(let e):
                     listing = Listing(); grid.loading = false; grid.show([], select: -1)
                     status.stringValue = "Ordner nicht lesbar: " + e.localizedDescription
@@ -217,7 +217,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             }
         }
     }
-    private func apply(_ l: Listing, select: String?, open: String?) {
+    private func apply(_ l: Listing, select: String?, open: String?, keep: Bool = false) {
         listing = l
         FS.sort(&listing.images, SortMode(rawValue: sortBox.selectedTag()) ?? .name)
         let all = listing.dirs + listing.images
@@ -228,7 +228,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         }
         defer { if let n = pendingNote { pendingNote = nil; tell(n) } }
         if select == nil, open == nil, !listing.images.isEmpty, listing.dirs.isEmpty { i = 0 }
-        grid.show(all, select: i)
+        grid.show(all, select: i, keep: keep)
         summary()
         if let n = editAfterLoad, grid.current?.name == n { editAfterLoad = nil; window.makeFirstResponder(grid); grid.editName() }
         if open != nil, let it = grid.current, !it.isDir { openViewer(it) }
@@ -264,7 +264,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
                     let m = SortMode(rawValue: sortBox.selectedTag()) ?? .name
                     if m != .name { FS.sort(&listing.images, m) }
                     grid.loading = !done
-                    grid.show(listing.images, select: keep.flatMap { k in listing.images.firstIndex { $0.url == k } } ?? 0)
+                    grid.show(listing.images, select: keep.flatMap { k in listing.images.firstIndex { $0.url == k } } ?? 0, keep: true)
                     summary()
                     if !done { status.stringValue = "Liest weiter …  " + status.stringValue }
                 }

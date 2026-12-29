@@ -36,12 +36,23 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
     override func becomeFirstResponder() -> Bool { needsDisplay = true; return true }
     override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
 
-    func show(_ list: [Item], select: Int) {
+    /// keep: Dieselbe Ansicht wird nur aufgefrischt, eine Mehrfachauswahl bleibt bestehen.
+    func show(_ list: [Item], select: Int, keep: Bool = false) {
         if editor != nil { cancelEdit() }
+        func path(_ i: Int) -> String? { items.indices.contains(i) ? items[i].url.path : nil }
+        let many = keep && marks.count > 1 ? Set(marks.compactMap(path)) : [], from = path(anchor), at = path(selected)
         items = list
         selected = list.indices.contains(select) ? select : (list.isEmpty ? -1 : 0)
         marks = selected >= 0 ? [selected] : []
         anchor = max(0, selected)
+        if !many.isEmpty {
+            let still = IndexSet(list.indices.filter { many.contains(list[$0].url.path) })
+            if let f = still.first {
+                marks = still
+                anchor = list.firstIndex { $0.url.path == from } ?? f
+                selected = list.firstIndex { $0.url.path == at } ?? f
+            }
+        }
         relayout()
         if selected <= 0 { enclosingScrollView?.contentView.scroll(to: .zero) } else { scrollToSelection() }
         enclosingScrollView.map { $0.reflectScrolledClipView($0.contentView) }
