@@ -10,6 +10,7 @@ Aufruf:  python3 sonos_test.py [Musikordner] [--box IP]
 """
 import argparse, array, html, json, os, re, secrets, shutil, socket, struct
 import subprocess, sys, tempfile, threading, time, urllib.request, webbrowser
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
@@ -183,25 +184,78 @@ def soap(box, dienst, aktion, **werte):
     return {k.tag: k.text or '' for k in (antwort if antwort is not None else [])}
 
 
-def suchen():
-    """Findet einen beliebigen Sonos-Lautsprecher im Heimnetz."""
+def netze():
+    """Eigene IPv4-Adressen in privaten Netzen, ohne VPN-Tunnel (utun, ppp)."""
+    aus = []
+    try:
+        text = subprocess.run(['ifconfig'], capture_output=True, text=True, timeout=5).stdout
+        for teil in re.split(r'\n(?=\S)', text):
+            if teil.startswith(('utun', 'ppp', 'ipsec', 'lo', 'bridge', 'vmnet')):
+                continue
+            aus += re.findall(r'\binet (\d+\.\d+\.\d+\.\d+)', teil)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    if not aus:
+        try:
+            aus = [eigene_ip('192.0.2.1')]
+        except OSError:
+            pass
+    return [a for a in aus if re.match(r'(10|192\.168|172\.(1[6-9]|2\d|3[01]))\.', a)]
+
+
+def rundruf(ip):
+    """Übliche Sonos-Suche (SSDP) über eine bestimmte Netzwerkkarte."""
     msg = ('M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: "ssdp:discover"\r\nMX: 1\r\n'
            'ST: urn:schemas-upnp-org:device:ZonePlayer:1\r\n\r\n').encode()
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
-    s.settimeout(1.5)
-    try:
-        for _ in range(3):
-            s.sendto(msg, ('239.255.255.250', 1900))
-            try:
-                while True:
-                    daten, (ip, _p) = s.recvfrom(4096)
-                    if b'sonos' in daten.lower():
-                        return ip + ':1400'
-            except socket.timeout:
-                pass
-    finally:
-        s.close()
+    with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as s:
+        s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        s.settimeout(1.5)
+        try:
+            s.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_IF, socket.inet_aton(ip))
+            for _ in range(2):
+                s.sendto(msg, ('239.255.255.250', 1900))
+                try:
+                    while True:
+                        daten, (von, _p) = s.recvfrom(4096)
+                        if b'sonos' in daten.lower():
+                            return von
+                except socket.timeout:
+                    pass
+        except OSError:
+            pass
+    return None
+
+
+def anklopfen(ip, port=1400):
+    with socket.socket() as s:
+        s.settimeout(1.5)
+        return s.connect_ex((ip, port))
+
+
+def suchen():
+    """Findet einen beliebigen Lautsprecher: erst per Rundruf, dann Adresse für Adresse."""
+    eigene = netze()
+    print('Dieser Mac im Netz:', ', '.join(eigene) or 'keine Heimnetz-Adresse gefunden', flush=True)
+    for ip in eigene:
+        von = rundruf(ip)
+        if von:
+            return von + ':1400'
+    fehler = {}
+    for ip in eigene:
+        netz = ip.rsplit('.', 1)[0] + '.'
+        print(f'Rundruf ohne Antwort, frage {netz}1 bis {netz}254 einzeln ab …', flush=True)
+        ziele = [f'{netz}{n}' for n in range(1, 255) if f'{netz}{n}' != ip]
+        with ThreadPoolExecutor(64) as pool:
+            for ziel, code in zip(ziele, pool.map(anklopfen, ziele)):
+                if code == 0:
+                    try:
+                        raeume(ziel + ':1400')
+                        return ziel + ':1400'
+                    except Exception:
+                        pass
+                fehler[code] = fehler.get(code, 0) + 1
+    if fehler:
+        print('Antworten:', ', '.join(f'{n}x {os.strerror(c) if c else "kein Sonos"}' for c, n in fehler.items()))
     return None
 
 
@@ -577,7 +631,7 @@ def main():
     print('Suche Sonos-Lautsprecher …', flush=True)
     box = a.box or suchen()
     if not box:
-        sys.exit('Keine Sonos-Lautsprecher gefunden. Bitte mit --box und der IP eines Lautsprechers starten.')
+        sys.exit('Keine Sonos-Lautsprecher gefunden. Bitte die Zeilen oben an Claude schicken.')
     app = App(a.ordner, eigene_ip(box.split(':')[0]), a.port)
     Anfrage.app = app
     try:
