@@ -278,6 +278,9 @@ class Ausgabe:
         self.sperre = threading.RLock()
         self.raeume, self.merk, self.chef, self.fehler = {}, {}, None, ''
         self.start, self.aussetzer, self.zustand, self.url = 0, 0, '', ''
+        self.variante, self.status, self.seit_versuch = 0, '', 0
+        self.anfragen = lambda: 0    # Abrufe durch Lautsprecher, von App gesetzt
+        self.alt = 0
 
     def verbinden(self, ids, url):
         with self.sperre:
@@ -303,19 +306,27 @@ class Ausgabe:
                 self.merk[i] = dict(uri=m.get('CurrentURI', ''), meta=m.get('CurrentURIMetaData', ''),
                                     titel=p.get('Track', '0'), zeit=p.get('RelTime', ''), laut=int(laut))
             try:
-                self.chef, self.url = ids[0], url
+                self.chef, self.basis, self.url = ids[0], url, url
                 for i in ids:
                     soap(self.raeume[i]['box'], RC, 'SetVolume', Channel='Master', DesiredVolume=START_LAUT)
                 box = self.raeume[self.chef]['box']
                 for i in ids[1:]:
                     soap(self.raeume[i]['box'], AVT, 'SetAVTransportURI',
                          CurrentURI='x-rincon:' + self.chef, CurrentURIMetaData='')
-                soap(box, AVT, 'SetAVTransportURI', CurrentURI=url, CurrentURIMetaData=meta(url))
-                soap(box, AVT, 'Play', Speed=1)
+                self.alt = self.anfragen()
+                self._abspielen(box, 0)
                 self.start, self.aussetzer, self.fehler = time.time(), 0, ''
             except Exception:
                 self.trennen(alles=True)
                 raise
+
+    def _abspielen(self, box, variante):
+        # Nicht jede Firmware nimmt jede Beschreibung des Stroms an
+        self.variante, self.seit_versuch = variante, time.time()
+        self.url = self.basis + ('' if variante < 2 else '?offen=1')
+        soap(box, AVT, 'SetAVTransportURI', CurrentURI=self.url,
+             CurrentURIMetaData='' if variante == 1 else meta(self.url))
+        soap(box, AVT, 'Play', Speed=1)
 
     def _unser(self, i):
         """Spielt der Raum noch den Test? Sonst (z. B. Alarmanlage) nichts mehr anfassen."""
@@ -386,7 +397,8 @@ class Ausgabe:
                     continue
                 box = self.raeume[self.chef]['box']
                 try:
-                    z = soap(box, AVT, 'GetTransportInfo')['CurrentTransportState']
+                    t = soap(box, AVT, 'GetTransportInfo')
+                    z, self.status = t['CurrentTransportState'], t.get('CurrentTransportStatus', '')
                     if not self._unser(self.chef):
                         self.trennen()
                         self.fehler = 'Etwas anderes spielt jetzt auf den Lautsprechern. Der Test ist beendet, Gruppe und Lautstärke blieben unverändert.'
@@ -399,6 +411,36 @@ class Ausgabe:
                     self.aussetzer += 1
                 lief = lief or z == 'PLAYING'
                 self.zustand = z
+                if lief or time.time() - self.seit_versuch < 6 or z == 'TRANSITIONING':
+                    continue
+                if self.anfragen() == self.alt:
+                    self.fehler = ('Die Lautsprecher erreichen diesen Mac nicht. ' + firewall())
+                elif self.variante < 2:
+                    try:
+                        self._abspielen(box, self.variante + 1)
+                    except Exception as e:
+                        self.fehler = str(e)
+                else:
+                    self.fehler = f'Die Lautsprecher holen den Strom ab, spielen ihn aber nicht ({z}, {self.status}).'
+
+
+def firewall():
+    """Liest nur den Zustand der macOS-Firewall und sagt, was zu tun ist."""
+    fw = '/usr/libexec/ApplicationFirewall/socketfilterfw'
+    if not os.path.exists(fw):
+        return ''
+    def frage(*a):
+        try:
+            return subprocess.run([fw, *a], capture_output=True, text=True, timeout=5).stdout.strip()
+        except (OSError, subprocess.SubprocessError):
+            return ''
+    prog = os.path.realpath(sys.executable)
+    an, block, app = frage('--getglobalstate'), frage('--getblockall'), frage('--getappblocked', prog)
+    print('Firewall:', ' | '.join((an, block, app, prog)), flush=True)
+    if 'disabled' in an.lower() or 'State = 0' in an:
+        return 'Die macOS-Firewall ist aus, daran liegt es nicht. Bitte die Terminal-Ausgabe an Claude schicken.'
+    return (f'Vermutlich blockiert die macOS-Firewall „{os.path.basename(prog)}“. Bitte unter Systemeinstellungen, Netzwerk, '
+            'Firewall, Optionen für dieses Programm eingehende Verbindungen erlauben und den Test neu starten.')
 
 
 def meta(url):
@@ -442,7 +484,10 @@ class Anfrage(BaseHTTPRequestHandler):
     def do_GET(self):
         u = urlparse(self.path)
         if u.path == self.app.strompfad:
-            return self._strom()
+            print(f'Abruf von {self.client_address[0]}: {self.command}', self.headers.get('User-Agent', ''), flush=True)
+            if self.client_address[0] != '127.0.0.1' or self.app.probe:
+                self.app.anfragen += 1
+            return self._strom('offen' in u.query)
         if not self._lokal():
             return self._antwort({'fehler': 'nur auf diesem Rechner'}, 403)
         if u.path == '/':
@@ -465,11 +510,12 @@ class Anfrage(BaseHTTPRequestHandler):
         except Exception as e:
             self._antwort({'fehler': str(e)}, 400)
 
-    def _strom(self):
+    def _strom(self, offen=False):
         kopf, n = wav_kopf()
         self.send_response(200)
         self.send_header('Content-Type', 'audio/wav')
-        self.send_header('Content-Length', str(n + len(kopf)))
+        if not offen:
+            self.send_header('Content-Length', str(n + len(kopf)))
         self.send_header('Accept-Ranges', 'none')
         self.send_header('Connection', 'close')
         self.end_headers()
@@ -504,6 +550,8 @@ class App:
         self.url = f'http://{eigene_ip}:{port}{self.strompfad}'
         self.hoerer = self.stroeme = 0
         self.piep_zeit, self.gemessen = 0, []
+        self.anfragen, self.probe = 0, eigene_ip == '127.0.0.1'
+        self.aus.anfragen = lambda: self.anfragen
 
     def _pfad(self, rel):
         p = os.path.realpath(os.path.join(self.wurzel, rel))
@@ -572,6 +620,7 @@ class App:
             decks=[dict(name=k.name, an=k.an, laedt=k.laedt, pos=k.pos / 2 / RATE, dauer=len(k.pcm) / 2 / RATE) for k in m.decks],
             regler=m.regler, faehrt=bool(m.fahrt), test=bool(a.merk), zustand=a.zustand, aussetzer=a.aussetzer,
             seit=int(time.time() - a.start) if a.start else 0, fehler=a.fehler, hoerer=self.hoerer, stroeme=self.stroeme,
+            anfragen=self.anfragen, status=a.status, variante=a.variante,
             wartet=bool(self.piep_zeit), gemessen=self.gemessen[-8:],
             raeume=[dict(id=i, name=r['name'], dabei=i in a.merk) for i, r in sorted(a.raeume.items(), key=lambda x: x[1]['name'])])
 
@@ -599,7 +648,7 @@ let rk='';
 function zeig(s){S=s;s.decks.forEach((d,i)=>{const e=$('d'+i),r=e.querySelector('input');e.querySelector('.t').textContent=d.laedt?'wird geladen …':d.name||'noch leer';if(!zieht){r.max=d.dauer||1;r.value=d.pos}const b=e.querySelector('button');b.textContent=d.an?'Pause':'Start';b.disabled=!d.dauer;e.querySelector('span').textContent=z(d.pos)+' / '+z(d.dauer)});
 const k=JSON.stringify([s.raeume,s.test]);if(k!==rk){rk=k;const a=[...document.querySelectorAll('#rs input[type=checkbox]:checked')].map(x=>x.value);$('rs').replaceChildren(...s.raeume.map(r=>{const l=document.createElement('label'),c=document.createElement('input');l.className='z';l.style.gap='6px';c.type='checkbox';c.value=r.id;c.checked=r.dabei||a.includes(r.id);c.disabled=s.test;l.append(c,r.name);if(r.dabei){const v=document.createElement('input');v.type='range';v.min=0;v.max=40;v.value=12;v.style.width='110px';v.setAttribute('aria-label','Lautstärke '+r.name);v.onchange=()=>los('laut',{raum:r.id,wert:+v.value});l.append(v)}return l}))}
 $('vb').disabled=s.test||!s.raeume.length;$('tr').disabled=!s.test;$('su').disabled=s.test;$('ue').disabled=s.faehrt;if(document.activeElement!==$('rg')||s.faehrt)$('rg').value=s.regler;
-$('st').textContent=s.test?`${s.zustand==='PLAYING'?'Sonos spielt':'Sonos lädt den Strom …'} · seit ${z(s.seit)} · Aussetzer: ${s.aussetzer} · Verbindungen: ${s.stroeme}`:'Startet leise mit Lautstärke 12. Beim Beenden kommt der alte Stand zurück.';if(s.fehler)$('f').textContent=s.fehler;
+$('st').textContent=s.test?`${s.zustand==='PLAYING'?'Sonos spielt':S.fehler?'Kein Ton':'Sonos lädt den Strom …'} · seit ${z(s.seit)} · Aussetzer: ${s.aussetzer} · Verbindungen: ${s.stroeme}`:'Startet leise mit Lautstärke 12. Beim Beenden kommt der alte Stand zurück.';if(s.fehler)$('f').textContent=s.fehler;
 $('pi').disabled=s.wartet||!s.test;$('ge').disabled=!s.wartet;const g=s.gemessen;$('ms').textContent=s.wartet?'Drück auf „Jetzt gehört!“, sobald der Piep aus der Box kommt.':g.length?'Gemessen: '+g.map(x=>x.toFixed(1).replace('.',',')+' s').join(', '):''}
 async function geh(p){pf=p;$('pf').textContent='Musikordner'+(p?' › '+p.split('/').join(' › '):'')+' …';const o=await(await fetch('/ordner?p='+encodeURIComponent(p))).json();if(pf!==p)return;if(o.fehler){$('f').textContent=o.fehler}$('pf').textContent='Musikordner'+(p?' › '+p.split('/').join(' › '):'');
 const zl=(t,...b)=>{const e=document.createElement('div'),s=document.createElement('span');s.textContent=t;e.append(s,...b.map(([n,f])=>{const k=document.createElement('button');k.textContent=n;k.onclick=f;return k}));return e},j=n=>p?p+'/'+n:n;
@@ -632,7 +681,8 @@ def main():
     box = a.box or suchen()
     if not box:
         sys.exit('Keine Sonos-Lautsprecher gefunden. Bitte die Zeilen oben an Claude schicken.')
-    app = App(a.ordner, eigene_ip(box.split(':')[0]), a.port)
+    ip = eigene_ip(box.split(':')[0])
+    app = App(a.ordner, ip, a.port)
     Anfrage.app = app
     try:
         app.finden(box)
@@ -646,6 +696,7 @@ def main():
     threading.Thread(target=app.aus.beobachten, daemon=True).start()
     wach = subprocess.Popen(['caffeinate', '-i', '-w', str(os.getpid())]) if shutil.which('caffeinate') else None
     print('Gefunden:', ', '.join(sorted(r['name'] for r in app.aus.raeume.values())))
+    print(f'Lautsprecher holen den Ton von {ip}:{a.port}. ' + firewall())
     print(f'Bedienung: http://127.0.0.1:{a.port}   Beenden mit Ctrl+C', flush=True)
     if not a.ohne_browser:
         webbrowser.open(f'http://127.0.0.1:{a.port}')
