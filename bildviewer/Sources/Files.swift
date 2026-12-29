@@ -86,7 +86,7 @@ enum FS {
     static func volumes() -> [Volume] {
         let n = getfsstat(nil, 0, MNT_NOWAIT)
         guard n > 0 else { return [] }
-        var buf = [statfs](repeating: statfs(), count: Int(n) + 4)
+        var buf = Array<statfs>(repeating: statfs(), count: Int(n) + 4)
         let got = getfsstat(&buf, Int32(buf.count * MemoryLayout<statfs>.stride), MNT_NOWAIT)
         var out: [Volume] = []
         for i in 0..<max(0, Int(got)) {
