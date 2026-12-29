@@ -11,6 +11,12 @@ Aufruf:  python3 sonos_test.py [Musikordner] [--box IP]
 import argparse, array, html, json, os, re, secrets, shutil, socket, struct
 import subprocess, sys, tempfile, threading, time, urllib.request, webbrowser
 from concurrent.futures import ThreadPoolExecutor
+try:
+    import warnings
+    warnings.simplefilter('ignore', DeprecationWarning)
+    import audioop               # schnelles Mischen, bis Python 3.12 dabei
+except ImportError:
+    audioop = None
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import parse_qs, urlparse
 import xml.etree.ElementTree as ET
@@ -23,6 +29,33 @@ AVT, RC, ZGT = 'AVTransport', 'RenderingControl', 'ZoneGroupTopology'
 
 
 # ---------- Mischer ----------
+def mischen(teile):
+    """Addiert Blöcke; jeder Teil ist (Samples, Pegel am Anfang, Pegel am Ende)."""
+    if not teile:
+        return array.array('h', bytes(4 * BLOCK))
+    if len(teile) == 1 and teile[0][1] == teile[0][2] == 1:
+        return teile[0][0]
+    if not audioop:
+        aus = [0] * (2 * BLOCK)
+        for teil, a, b in teile:
+            schritt = (b - a) / BLOCK
+            for n in range(2 * BLOCK):
+                aus[n] += teil[n] * (a + schritt * (n >> 1))
+        return array.array('h', [max(-32768, min(32767, int(x))) for x in aus])
+    summe, stufen = None, 45          # Pegel ändert sich in Schritten von rund 1 ms
+    for teil, a, b in teile:
+        roh = teil.tobytes()
+        if a == b:
+            roh = roh if a == 1 else audioop.mul(roh, 2, a)
+        else:
+            k = len(roh) // stufen
+            roh = b''.join(audioop.mul(roh[n * k:(n + 1) * k], 2, a + (b - a) * (n + .5) / stufen) for n in range(stufen))
+        summe = roh if summe is None else audioop.add(summe, roh, 2)
+    p = array.array('h')
+    p.frombytes(summe)
+    return p
+
+
 class Deck:
     def __init__(self):
         self.pcm, self.pos, self.name, self.an, self.laedt = array.array('h'), 0, '', False, False
@@ -38,6 +71,7 @@ class Mischer:
         self.piep = 0                # restliche Piep-Samples
         self.bloecke, self.nr = {}, 0
         self.laeuft = True
+        self.spaet = 0.0             # größter Rückstand des Mischers in Sekunden
 
     def starten(self):
         threading.Thread(target=self._takt, daemon=True).start()
@@ -90,13 +124,13 @@ class Mischer:
             self.fahrt = (ziel, 1 / (max(.05, sekunden) * RATE))
 
     def _block(self):
-        aus = [0] * (2 * BLOCK)
         r0 = self.regler
         if self.fahrt:
             ziel, s = self.fahrt
             weg = s * BLOCK
             self.regler = min(ziel, r0 + weg) if ziel > r0 else max(ziel, r0 - weg)
         r1 = self.regler
+        teile = []
         for i, d in enumerate(self.decks):
             if not d.an:
                 continue
@@ -104,24 +138,21 @@ class Mischer:
             d.pos += len(teil)
             if len(teil) < 2 * BLOCK:
                 d.an = False
-            # gleichbleibende Gesamtleistung, linear über den Block geglättet
-            g = lambda r: ((1 - r) if i == 0 else r) ** .5
-            a, b = g(r0), g(r1)
-            if a == b == 0:
-                continue
-            schritt = (b - a) / BLOCK
-            for n in range(len(teil)):
-                aus[n] += teil[n] * (a + schritt * (n >> 1))
+                teil.extend([0] * (2 * BLOCK - len(teil)))
+            # gleichbleibende Gesamtleistung
+            a, b = (((1 - r) if i == 0 else r) ** .5 for r in (r0, r1))
+            if a or b:
+                teile.append((teil, a, b))
         if self.fahrt and self.regler == self.fahrt[0]:
             self.decks[1 - int(self.fahrt[0])].an = False
             self.fahrt = None
         if self.piep:
+            ton = array.array('h', bytes(4 * BLOCK))
             for n in range(min(self.piep, BLOCK)):
-                w = 5000 if (n // 25) % 2 else -5000     # 882 Hz
-                aus[2 * n] += w
-                aus[2 * n + 1] += w
+                ton[2 * n] = ton[2 * n + 1] = 5000 if (n // 25) % 2 else -5000     # 882 Hz
+            teile.append((ton, 1, 1))
             self.piep = max(0, self.piep - BLOCK)
-        p = array.array('h', [max(-32768, min(32767, int(x))) for x in aus])
+        p = mischen(teile)
         if sys.byteorder == 'big':
             p.byteswap()
         return p.tobytes()
@@ -131,10 +162,12 @@ class Mischer:
         while self.laeuft:
             with self.sperre:
                 self.bloecke[self.nr] = self._block()
-                self.bloecke.pop(self.nr - 100, None)
+                self.bloecke.pop(self.nr - 400, None)      # 20 s Vorrat
                 self.nr += 1
                 self.sperre.notify_all()
             rest = start + self.nr * BLOCK / RATE - time.monotonic()
+            if -2 < rest < -self.spaet:
+                self.spaet = -rest
             if rest > 0:
                 time.sleep(rest)
             elif rest < -2:          # Rechner hat geschlafen: nicht aufholen
@@ -553,7 +586,8 @@ class Anfrage(BaseHTTPRequestHandler):
         if self.command == 'HEAD':
             return
         m, a = self.app.mischer, self.app
-        nr = m.nr
+        # Vorrat sofort mitschicken: so lange dürfen WLAN und Mac stocken
+        nr = max(0, m.nr - int(a.puffer * RATE / BLOCK), m.nr - 390)
         a.hoerer += 1
         a.stroeme += 1
         try:
@@ -563,7 +597,13 @@ class Anfrage(BaseHTTPRequestHandler):
             while gesendet < n and m.laeuft:
                 nr, block = m.holen(nr)
                 block = block[:n - gesendet]
+                t = time.monotonic()
                 self.wfile.write(block)
+                t = time.monotonic() - t
+                if t > a.stau:
+                    a.stau = t
+                if t > 1 and gesendet > 4 * RATE * (a.puffer + 5):
+                    print(f'{time.strftime("%H:%M:%S")} Übertragung stockte {t:.1f} s', flush=True)
                 gesendet += len(block)
                 nr += 1
         except OSError:
@@ -579,6 +619,7 @@ class App:
         self.strompfad = '/' + secrets.token_urlsafe(9) + '.wav'
         self.url = f'http://{eigene_ip}:{port}{self.strompfad}'
         self.hoerer = self.stroeme = 0
+        self.puffer, self.stau = 3.0, 0.0     # Sekunden
         self.piep_zeit, self.gemessen = 0, []
         self.anfragen, self.probe = 0, eigene_ip == '127.0.0.1'
         self.aus.anfragen = lambda: self.anfragen
@@ -615,6 +656,8 @@ class App:
             with m.sperre:
                 m.fahrt, m.regler = None, max(0.0, min(1.0, float(d['wert'])))
         elif was == 'verbinden':
+            self.puffer = max(0.0, min(8.0, float(d.get('puffer', 3))))
+            self.stau = m.spaet = 0.0
             a.verbinden(list(d['raeume']), self.url)
         elif was == 'trennen':
             a.trennen()
@@ -647,7 +690,7 @@ class App:
                         dauer=len(k.pcm) / 2 / RATE) for i, k in enumerate(m.decks)],
             regler=m.regler, faehrt=bool(m.fahrt), test=bool(a.merk), zustand=a.zustand, aussetzer=a.aussetzer,
             seit=int(time.time() - a.start) if a.start else 0, fehler=a.fehler, hoerer=self.hoerer, stroeme=self.stroeme,
-            anfragen=self.anfragen, status=a.status, variante=a.variante,
+            puffer=self.puffer, stau=round(self.stau, 2), spaet=round(m.spaet, 2), anfragen=self.anfragen, status=a.status, variante=a.variante,
             wartet=bool(self.piep_zeit) and time.monotonic() - self.piep_zeit < 20, gemessen=self.gemessen[-8:],
             raeume=[dict(id=i, name=r['name'], dabei=i in a.merk) for i, r in sorted(a.raeume.items(), key=lambda x: x[1]['name'])])
 
@@ -659,7 +702,7 @@ button{font:600 15px inherit;font-family:inherit;border:0;border-radius:9px;back
 .m{color:#a3a9b8}.t{font-weight:700;font-size:17px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:8px}input[type=range]{width:100%;accent-color:#62b5ff}select,input[type=number]{font:inherit;background:#12141a;color:#fff;border:1px solid #444b5d;border-radius:8px;padding:8px}
 #f{color:#ffb0a0;min-height:20px;margin-bottom:8px}#l{max-height:280px;overflow:auto;margin-top:10px}#l div{display:flex;gap:8px;align-items:center;padding:5px 2px;border-bottom:1px solid #2b2f3a}#l span{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}#l button{padding:5px 11px}</style>
 <main><h1>Sonos-Test: Übergänge</h1><div id="f" role="alert"></div>
-<div class="k"><div class="z"><b>1. Räume</b><span id="rs" class="z"></span><button id="vb" class="p">Strom an Sonos starten</button><button id="tr" class="r">Test beenden</button><button id="su">Neu suchen</button></div><p class="m" id="st" style="margin:12px 0 0"></p></div>
+<div class="k"><div class="z"><b>1. Räume</b><span id="rs" class="z"></span><label>Puffer <select id="pu"><option value="1">1 s<option value="3" selected>3 s<option value="6">6 s</select></label><button id="vb" class="p">Strom an Sonos starten</button><button id="tr" class="r">Test beenden</button><button id="su">Neu suchen</button></div><p class="m" id="st" style="margin:12px 0 0"></p></div>
 <div class="k"><b>2. Titel auflegen</b><div class="m" id="pf" style="margin-top:8px"></div><div id="l"></div></div>
 <div class="d"><div class="k" id="d0"></div><div class="k" id="d1"></div></div>
 <div class="k"><div class="z"><b>3. Übergang</b><label>Länge <select id="sek"><option>3<option>5<option selected>10<option>20</select> Sekunden</label><button id="ue" class="p">Übergang zum anderen Titel</button></div>
@@ -674,13 +717,13 @@ const r=e.querySelector('input');r.oninput=()=>zieht=1;r.onchange=()=>{zieht=0;l
 let rk='';
 function zeig(s){S=s;s.decks.forEach((d,i)=>{const e=$('d'+i),r=e.querySelector('input');e.querySelector('.t').textContent=d.laedt?'wird geladen …':d.name||'noch leer';if(!zieht){r.max=d.dauer||1;r.value=d.pos}const b=e.querySelector('button');b.textContent=d.an?'Pause':'Start';b.disabled=!d.dauer;e.querySelector('span').textContent=z(d.pos)+' / '+z(d.dauer)+(d.stumm?' · stumm, Regler steht auf der anderen Seite':'')});
 const k=JSON.stringify([s.raeume,s.test]);if(k!==rk){rk=k;const a=[...document.querySelectorAll('#rs input[type=checkbox]:checked')].map(x=>x.value);$('rs').replaceChildren(...s.raeume.map(r=>{const l=document.createElement('label'),c=document.createElement('input');l.className='z';l.style.gap='6px';c.type='checkbox';c.value=r.id;c.checked=r.dabei||a.includes(r.id);c.disabled=s.test;l.append(c,r.name);if(r.dabei){const v=document.createElement('input');v.type='range';v.min=0;v.max=40;v.value=12;v.style.width='110px';v.setAttribute('aria-label','Lautstärke '+r.name);v.onchange=()=>los('laut',{raum:r.id,wert:+v.value});l.append(v)}return l}))}
-$('vb').disabled=s.test||!s.raeume.length;$('tr').disabled=!s.test;$('su').disabled=s.test;$('ue').disabled=s.faehrt;if(document.activeElement!==$('rg')||s.faehrt)$('rg').value=s.regler;
-$('st').textContent=s.test?`${s.zustand==='PLAYING'?'Sonos spielt':S.fehler?'Kein Ton':'Sonos lädt den Strom …'} · seit ${z(s.seit)} · Aussetzer: ${s.aussetzer} · Verbindungen: ${s.stroeme}`:'Startet leise mit Lautstärke 12. Beim Beenden kommt der alte Stand zurück.';if(s.fehler)$('f').textContent=s.fehler;
+$('vb').disabled=s.test||!s.raeume.length;$('tr').disabled=!s.test;$('su').disabled=$('pu').disabled=s.test;$('ue').disabled=s.faehrt;if(document.activeElement!==$('rg')||s.faehrt)$('rg').value=s.regler;
+$('st').textContent=s.test?`${s.zustand==='PLAYING'?'Sonos spielt':S.fehler?'Kein Ton':'Sonos lädt den Strom …'} · seit ${z(s.seit)} · Aussetzer: ${s.aussetzer} · Verbindungen: ${s.stroeme} · längste Pause: Mac ${s.spaet.toFixed(1).replace('.',',')} s, WLAN ${s.stau.toFixed(1).replace('.',',')} s`:'Startet leise mit Lautstärke 12. Beim Beenden kommt der alte Stand zurück.';if(s.fehler)$('f').textContent=s.fehler;
 $('pi').disabled=s.wartet||!s.test;$('ge').disabled=!s.wartet;const g=s.gemessen;$('ms').textContent=s.wartet?'Drück auf „Jetzt gehört!“, sobald der Piep aus der Box kommt.':g.length?'Gemessen: '+g.map(x=>x.toFixed(1).replace('.',',')+' s').join(', '):''}
 async function geh(p){pf=p;$('pf').textContent='Musikordner'+(p?' › '+p.split('/').join(' › '):'')+' …';const o=await(await fetch('/ordner?p='+encodeURIComponent(p))).json();if(pf!==p)return;if(o.fehler){$('f').textContent=o.fehler}$('pf').textContent='Musikordner'+(p?' › '+p.split('/').join(' › '):'');
 const zl=(t,...b)=>{const e=document.createElement('div'),s=document.createElement('span');s.textContent=t;e.append(s,...b.map(([n,f])=>{const k=document.createElement('button');k.textContent=n;k.onclick=f;return k}));return e},j=n=>p?p+'/'+n:n;
 $('l').replaceChildren(...(p?[zl('Eine Ebene höher',['Zurück',()=>geh(p.split('/').slice(0,-1).join('/'))])]:[]),...o.ordner.map(n=>zl(n,['Öffnen',()=>geh(j(n))])),...o.titel.map(n=>zl(n,['auf A',()=>los('laden',{deck:0,titel:j(n)})],['auf B',()=>los('laden',{deck:1,titel:j(n)})])))}
-$('vb').onclick=()=>los('verbinden',{raeume:[...document.querySelectorAll('#rs input[type=checkbox]:checked')].map(x=>x.value)});$('tr').onclick=()=>los('trennen');$('su').onclick=()=>los('suchen');
+$('vb').onclick=()=>los('verbinden',{puffer:+$('pu').value,raeume:[...document.querySelectorAll('#rs input[type=checkbox]:checked')].map(x=>x.value)});$('tr').onclick=()=>los('trennen');$('su').onclick=()=>los('suchen');
 $('ue').onclick=()=>los('uebergang',{sek:+$('sek').value});$('rg').oninput=()=>los('regler',{wert:+$('rg').value});$('pi').onclick=()=>los('piep');$('ge').onclick=()=>los('gehoert');
 setInterval(async()=>{try{zeig(await(await fetch('/stand')).json())}catch(e){$('f').textContent='Das Testprogramm antwortet nicht mehr.'}},500);geh('');
 </script></html>'''
