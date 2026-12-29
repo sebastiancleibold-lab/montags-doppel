@@ -280,7 +280,7 @@ class Ausgabe:
         self.start, self.aussetzer, self.zustand, self.url = 0, 0, '', ''
         self.variante, self.status, self.seit_versuch = 0, '', 0
         self.anfragen = lambda: 0    # Abrufe durch Lautsprecher, von App gesetzt
-        self.alt = 0
+        self.alt, self.dauerfehler = 0, ''
 
     def verbinden(self, ids, url):
         with self.sperre:
@@ -313,7 +313,7 @@ class Ausgabe:
                 for i in ids[1:]:
                     soap(self.raeume[i]['box'], AVT, 'SetAVTransportURI',
                          CurrentURI='x-rincon:' + self.chef, CurrentURIMetaData='')
-                self.alt = self.anfragen()
+                self.alt, self.dauerfehler = self.anfragen(), ''
                 self._abspielen(box, 0)
                 self.start, self.aussetzer, self.fehler = time.time(), 0, ''
             except Exception:
@@ -403,7 +403,7 @@ class Ausgabe:
                         self.trennen()
                         self.fehler = 'Etwas anderes spielt jetzt auf den Lautsprechern. Der Test ist beendet, Gruppe und Lautstärke blieben unverändert.'
                         continue
-                    self.fehler = ''
+                    self.fehler = '' if z == 'PLAYING' else self.dauerfehler
                 except Exception as e:
                     self.fehler = str(e)
                     continue
@@ -413,15 +413,19 @@ class Ausgabe:
                 self.zustand = z
                 if lief or time.time() - self.seit_versuch < 6 or z == 'TRANSITIONING':
                     continue
-                if self.anfragen() == self.alt:
-                    self.fehler = ('Die Lautsprecher erreichen diesen Mac nicht. ' + firewall())
-                elif self.variante < 2:
+                print(f'Variante {self.variante + 1}: {z} {self.status}, Abrufe {self.anfragen() - self.alt}', flush=True)
+                if self.variante < 2:
                     try:
                         self._abspielen(box, self.variante + 1)
                     except Exception as e:
                         self.fehler = str(e)
+                elif self.anfragen() == self.alt:
+                    self.seit_versuch = time.time() + 3600   # nur einmal melden
+                    self.fehler = 'Die Lautsprecher holen den Ton nicht von diesem Mac ab. ' + firewall()
+                    self.dauerfehler = self.fehler
                 else:
-                    self.fehler = f'Die Lautsprecher holen den Strom ab, spielen ihn aber nicht ({z}, {self.status}).'
+                    self.seit_versuch = time.time() + 3600
+                    self.dauerfehler = self.fehler = f'Die Lautsprecher holen den Strom ab, spielen ihn aber nicht ({z}, {self.status}).'
 
 
 def firewall():
@@ -488,6 +492,9 @@ class Anfrage(BaseHTTPRequestHandler):
             if self.client_address[0] != '127.0.0.1' or self.app.probe:
                 self.app.anfragen += 1
             return self._strom('offen' in u.query)
+        if u.path == '/hallo':           # Erreichbarkeit vom Handy aus prüfen
+            print(f'Hallo von {self.client_address[0]}', flush=True)
+            return self._antwort('Das MacBook ist erreichbar.'.encode(), art='text/plain')
         if not self._lokal():
             return self._antwort({'fehler': 'nur auf diesem Rechner'}, 403)
         if u.path == '/':
@@ -697,6 +704,7 @@ def main():
     wach = subprocess.Popen(['caffeinate', '-i', '-w', str(os.getpid())]) if shutil.which('caffeinate') else None
     print('Gefunden:', ', '.join(sorted(r['name'] for r in app.aus.raeume.values())))
     print(f'Lautsprecher holen den Ton von {ip}:{a.port}. ' + firewall())
+    print(f'Probe am iPhone im WLAN: http://{ip}:{a.port}/hallo')
     print(f'Bedienung: http://127.0.0.1:{a.port}   Beenden mit Ctrl+C', flush=True)
     if not a.ohne_browser:
         webbrowser.open(f'http://127.0.0.1:{a.port}')
