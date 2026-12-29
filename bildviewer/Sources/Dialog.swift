@@ -34,6 +34,10 @@ final class Dialog: NSObject {
         for l in [head, text] { l.isSelectable = false; l.preferredMaxLayoutWidth = width; l.widthAnchor.constraint(equalToConstant: width).isActive = true }
         var rows: [NSView] = [head, text]
         if let a = accessoryView {
+            // Eingabetaste im Textfeld bestätigt; von selbst reicht das Feld sie nicht an den Knopf weiter
+            for case let f as NSTextField in [a] + a.subviews where f.isEditable {
+                f.target = self; f.action = #selector(enter); f.cell?.sendsActionOnEndEditing = false
+            }
             a.translatesAutoresizingMaskIntoConstraints = false
             a.widthAnchor.constraint(equalToConstant: a.frame.width).isActive = true
             a.heightAnchor.constraint(equalToConstant: a.frame.height).isActive = true
@@ -60,6 +64,7 @@ final class Dialog: NSObject {
         panel.defaultButtonCell = buttons[0].cell as? NSButtonCell
     }
     private func response(_ i: Int) -> NSApplication.ModalResponse { .init(rawValue: NSApplication.ModalResponse.alertFirstButtonReturn.rawValue + i) }
+    @objc private func enter() { press(buttons[0]) }
     @objc private func press(_ b: NSButton) {
         guard b.isEnabled else { return }
         let r = response(b.tag)
