@@ -19,7 +19,7 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
-        with: { path: '${{ runner.temp }}/t/roh', key: testfotos-2, enableCrossOsArchive: true }
+        with: { path: '${{ runner.temp }}/t/roh', key: testfotos-3, enableCrossOsArchive: true }
       - name: Bauen, nebenher Testbilder erzeugen
         run: |
           bildviewer/testdaten.sh "$RUNNER_TEMP/t" > testdaten.log 2>&1 & D=$!
@@ -42,5 +42,5 @@ jobs:
         run: |
           cd out; cp ../bildviewer/build/Durchblick.zip . || true
           for f in */*.png; do sips -s format jpeg -s formatOptions 70 -Z 1600 "$f" --out "${f%.png}.jpg" >/dev/null; done
-          tar czf /tmp/o.tgz $(find . -name '*.jpg' -o -name "*.txt" -o -name '*.zip')
+          tar czf /tmp/o.tgz $(find . -not -path '*/ops-*' \( -name '*.jpg' -o -name '*.txt' -o -name '*.zip' \))
           echo "@@@ANFANG"; base64 -b 2000 -i /tmp/o.tgz | sed 's/^/@@@/'; echo "@@@ENDE"

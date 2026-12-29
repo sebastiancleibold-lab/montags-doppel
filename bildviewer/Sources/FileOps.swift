@@ -2,8 +2,14 @@ import AppKit
 
 /// Verschieben und Löschen. Läuft nacheinander im Hintergrund, überschreibt nie und merkt sich den Rückweg.
 final class FileOps {
-    struct Step { let from: URL; let to: URL }
-    struct Outcome { var done: [Step] = []; var errors: [String] = [] }
+    struct Step {
+        let from: URL; let to: URL
+        /// Pfad nach dem Umbenennen eines Ordners from → to
+        func apply(_ u: URL) -> URL {
+            u.path == from.path ? to : u.path.hasPrefix(from.path + "/") ? URL(fileURLWithPath: to.path + u.path.dropFirst(from.path.count)) : u
+        }
+    }
+    struct Outcome { var done: [Step] = []; var errors: [String] = []; var folders: [Step] = [] }
     static let shared = FileOps()
     static let trashName = "@Durchblick-Papierkorb"     // „@“: taucht weder im Baum noch in Übersichten auf
     let queue = DispatchQueue(label: "ops", qos: .userInitiated)
@@ -120,16 +126,55 @@ final class FileOps {
             return t
         }) { o in if !o.done.isEmpty { self.undoStack.append(o.done) }; done(o) }
     }
+    /// Benennt um oder legt zurück, ohne je zu überschreiben. Tauschen Namen innerhalb der Gruppe
+    /// untereinander (1→2, 2→3) oder ändert sich nur Groß/Klein, geht es über Zwischennamen.
+    private static func relocate(_ pairs: [Step]) -> Outcome {
+        let fm = FileManager.default
+        var o = Outcome()
+        func fail(_ s: Step, _ e: Error) { o.errors.append("\(s.from.lastPathComponent): \(e.localizedDescription)") }
+        let from = Set(pairs.map { $0.from.path.lowercased() })
+        let swap = pairs.contains { from.contains($0.to.path.lowercased()) }
+        var work = pairs.map { ($0, $0.from) }           // (Auftrag, wo die Datei gerade liegt)
+        if swap {
+            work = work.compactMap { s, at in
+                let tmp = at.deletingLastPathComponent().appendingPathComponent("wird umbenannt " + UUID().uuidString.prefix(8) + " " + at.lastPathComponent)
+                do { try fm.moveItem(at: at, to: tmp); return (s, tmp) } catch { fail(s, error); return nil }
+            }
+        }
+        for (s, at) in work {
+            do {
+                try fm.createDirectory(at: s.to.deletingLastPathComponent(), withIntermediateDirectories: true)
+                let t = free(s.to)
+                try fm.moveItem(at: at, to: t)
+                o.done.append(Step(from: s.from, to: t))
+                var d: ObjCBool = false
+                if fm.fileExists(atPath: t.path, isDirectory: &d), d.boolValue { o.folders.append(o.done.last!) }
+            } catch {
+                fail(s, error)
+                if swap { try? fm.moveItem(at: at, to: free(s.from)) }
+            }
+        }
+        return o
+    }
+    private func relocate(_ p: [Step], _ done: @escaping (Outcome) -> Void) {
+        pending += 1
+        queue.async {
+            let o = Self.relocate(p)
+            DispatchQueue.main.async {
+                self.pending -= 1
+                // Frühere Aktionen in einem umbenannten Ordner liegen jetzt unter neuem Pfad
+                for f in o.folders { self.undoStack = self.undoStack.map { $0.map { Step(from: f.apply($0.from), to: f.apply($0.to)) } } }
+                done(o)
+            }
+        }
+    }
+    func rename(_ p: [Step], _ done: @escaping (Outcome) -> Void) {
+        relocate(p) { o in if !o.done.isEmpty { self.undoStack.append(o.done) }; done(o) }
+    }
     /// Legt die letzte Aktion zurück; Step.to ist danach wieder der alte Platz.
     func undo(_ done: @escaping (Outcome) -> Void) {
         guard let last = undoStack.popLast() else { return }
-        let home = Dictionary(last.map { ($0.to.path, $0.from) }, uniquingKeysWith: { a, _ in a })
-        run(last.map(\.to), { f in
-            let t = Self.free(home[f.path]!)
-            try FileManager.default.createDirectory(at: t.deletingLastPathComponent(), withIntermediateDirectories: true)
-            try FileManager.default.moveItem(at: f, to: t)
-            return t
-        }) { o in
+        relocate(last.map { Step(from: $0.to, to: $0.from) }) { o in
             let ok = Set(o.done.map(\.from.path)), rest = last.filter { !ok.contains($0.to.path) }
             if !rest.isEmpty { self.undoStack.append(rest) }
             done(o)
@@ -141,6 +186,7 @@ final class FileOps {
 enum Targets {
     private static let d = UserDefaults.standard
     static var all: [String] { d.stringArray(forKey: "targets") ?? [] }
+    static func follow(_ change: (URL) -> URL) { d.set(all.map { change(URL(fileURLWithPath: $0)).path }, forKey: "targets") }
     static func drop(_ u: URL) { d.set(all.filter { $0 != u.path }, forKey: "targets") }
     static func use(_ u: URL) {
         var a = all, t = d.dictionary(forKey: "targetTimes") as? [String: Double] ?? [:]

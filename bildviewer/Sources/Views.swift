@@ -1,13 +1,15 @@
 import AppKit
 
 /// Vorschau-Raster. Zeichnet nur sichtbare Zellen selbst, bleibt daher auch bei Zehntausenden Bildern flüssig.
-final class GridView: NSView, NSDraggingSource {
+final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
     var items: [Item] = [] { didSet { for (i, it) in items.enumerated() { it.index = i } } }
     private(set) var selected = -1           // Tastaturmarke
     private(set) var marks = IndexSet()      // alles Ausgewählte
     private var anchor = 0
     var onDelete: (() -> Void)?
     var onMove: (() -> Void)?
+    var onRename: (() -> Void)?
+    var onNamed: ((Item, String) -> String?)?    // Rückgabe: Grund, warum es nicht geht
     var onDrop: ((Item) -> Void)?            // Auswahl auf eine Ordnerkachel gezogen
     /// Ausgewählte Bilder; Ordner lassen sich bewusst nicht verschieben oder löschen.
     var chosen: [Item] { marks.filter { items.indices.contains($0) }.map { items[$0] }.filter { !$0.isDir } }
@@ -31,6 +33,7 @@ final class GridView: NSView, NSDraggingSource {
     override func resignFirstResponder() -> Bool { needsDisplay = true; return true }
 
     func show(_ list: [Item], select: Int) {
+        if editor != nil { cancelEdit() }
         items = list
         selected = list.indices.contains(select) ? select : (list.isEmpty ? -1 : 0)
         marks = selected >= 0 ? [selected] : []
@@ -45,6 +48,7 @@ final class GridView: NSView, NSDraggingSource {
     var current: Item? { items.indices.contains(selected) ? items[selected] : nil }
 
     func relayout() {
+        if editor != nil { cancelEdit() }
         guard let sv = enclosingScrollView else { return }
         let w = sv.contentSize.width
         cols = max(1, Int(w / cell.width))
@@ -159,9 +163,64 @@ final class GridView: NSView, NSDraggingSource {
     }
     func scrollToSelection() { if selected >= 0 { scrollToVisible(rect(selected).insetBy(dx: 0, dy: -4)) } }
 
+    /// Diese Namen markieren, die Marke auf den ersten setzen
+    func select(names: Set<String>) {
+        let s = IndexSet(items.indices.filter { names.contains(items[$0].name) })
+        guard let f = s.first else { return }
+        select(f); mark(s); onSelect?(current)
+    }
+
+    // MARK: Umbenennen an Ort und Stelle
+
+    private(set) var editor: NSTextField?
+    private var edited: Item?, nameClick: Timer?
+    func editName() {
+        guard editor == nil, let it = current else { return }
+        scrollToSelection()
+        let r = rect(selected)
+        let f = NSTextField(frame: NSRect(x: r.minX + 3, y: r.minY + 8 + tile + 1, width: r.width - 6, height: 21))
+        f.font = .systemFont(ofSize: 11); f.alignment = .center
+        f.cell?.isScrollable = true; f.cell?.wraps = false
+        f.stringValue = Names.stem(it); f.delegate = self
+        editor = f; edited = it
+        addSubview(f)
+        window?.makeFirstResponder(f)
+        f.currentEditor()?.selectAll(nil)
+    }
+    /// next: gleich den nächsten Eintrag umbenennen (Tabulatortaste)
+    private func endEdit(keep: Bool, next: Bool = false) {
+        guard let f = editor, let it = edited else { return }
+        let s = f.stringValue.trimmingCharacters(in: .whitespaces)
+        let follower = next && items.indices.contains(selected + 1) ? items[selected + 1] : nil
+        if keep, s != Names.stem(it), let why = onNamed?(it, s) {
+            NSSound.beep(); f.toolTip = why; f.textColor = .systemRed
+            return
+        }
+        editor = nil; edited = nil
+        f.delegate = nil; f.removeFromSuperview()
+        window?.makeFirstResponder(self)
+        if let n = follower, let i = items.firstIndex(where: { $0 === n }) { select(i); editName() }
+    }
+    func cancelEdit() { endEdit(keep: false) }
+    func control(_ c: NSControl, textView: NSTextView, doCommandBy s: Selector) -> Bool {
+        switch s {
+        case #selector(NSResponder.insertNewline(_:)): endEdit(keep: true)
+        case #selector(NSResponder.insertTab(_:)): endEdit(keep: true, next: true)
+        case #selector(NSResponder.cancelOperation(_:)): endEdit(keep: false)
+        default: return false
+        }
+        return true
+    }
+    func controlTextDidChange(_ n: Notification) { editor?.textColor = .labelColor }
+    func controlTextDidEndEditing(_ n: Notification) {      // Klick in den Baum o. Ä.
+        if editor != nil { endEdit(keep: true) }
+        if editor != nil { cancelEdit() }
+    }
+
     // MARK: Maus
 
     private var pressAt = NSPoint.zero, pressed: Int?, onPicture = false, collapse = false, moved = false
+    private var soleBefore: Int?
     private var band: NSRect?, before = IndexSet()
     private let bandLayer = CALayer()
 
@@ -175,11 +234,14 @@ final class GridView: NSView, NSDraggingSource {
         return [NSRect(x: box.midX - w / 2, y: box.midY - h / 2, width: w, height: h), label]
     }
     override func mouseDown(with e: NSEvent) {
+        nameClick?.invalidate(); nameClick = nil
+        if editor != nil { endEdit(keep: true); if editor != nil { return } }       // daneben klicken übernimmt, wie im Finder
         window?.makeFirstResponder(self)
         pressAt = convert(e.locationInWindow, from: nil)
         pressed = index(at: pressAt); moved = false; collapse = false; band = nil
         let add = e.modifierFlags.contains(.command), more = e.modifierFlags.contains(.shift)
         before = add || more ? marks : []
+        soleBefore = marks.count == 1 ? marks.first : nil
         guard let i = pressed else { return }
         onPicture = body(i).contains { $0.contains(pressAt) }
         guard onPicture else { return }
@@ -220,7 +282,11 @@ final class GridView: NSView, NSDraggingSource {
             // Klick neben das Bild, aber in seine Zelle, zählt wie ein Klick darauf
             if e.modifierFlags.contains(.command) { toggle(i) } else { select(i, extend: e.modifierFlags.contains(.shift)) }
             if e.clickCount == 2 { onOpen?(items[i]) }
-        } else if collapse { select(i) }
+        } else if collapse { select(i) } else if !moved, onPicture, e.clickCount == 1, soleBefore == i, marks == [i], body(i)[1].contains(pressAt),
+                  e.modifierFlags.intersection([.command, .shift, .option, .control]).isEmpty {
+            // Zweiter ruhiger Klick auf den Namen; etwas warten, es könnte ein Doppelklick werden
+            nameClick = Timer.scheduledTimer(withTimeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in self?.editName() }
+        }
     }
     private func finishBand() {
         band = nil
@@ -235,8 +301,9 @@ final class GridView: NSView, NSDraggingSource {
         if !chosen.isEmpty {
             m.addItem(withTitle: "Verschieben …", action: #selector(MainController.moveChosen), keyEquivalent: "")
             m.addItem(withTitle: "Löschen", action: #selector(MainController.deleteChosen), keyEquivalent: "")
-            m.addItem(.separator())
         }
+        m.addItem(withTitle: "Umbenennen", action: #selector(MainController.renameChosen), keyEquivalent: "")
+        m.addItem(.separator())
         m.addItem(withTitle: "Im Finder zeigen", action: #selector(MainController.reveal), keyEquivalent: "")
         return m
     }
@@ -283,6 +350,7 @@ final class GridView: NSView, NSDraggingSource {
     }
 
     override func keyDown(with e: NSEvent) {
+        nameClick?.invalidate(); nameClick = nil
         let page = max(1, Int(visibleRect.height / cell.height)) * cols
         let cmd = e.modifierFlags.contains(.command), ext = e.modifierFlags.contains(.shift)
         switch e.keyCode {
@@ -297,9 +365,11 @@ final class GridView: NSView, NSDraggingSource {
         case 36, 76, 49: if let it = current { onOpen?(it) }
         case 51: cmd ? onDelete?() : onUp?()
         case 117: onDelete?()
+        case 120: onRename?()        // F2
         case 53: if selected >= 0 { select(selected) }
         default:
             if !cmd, e.charactersIgnoringModifiers?.lowercased() == "v" { onMove?(); return }
+            if !cmd, e.charactersIgnoringModifiers?.lowercased() == "u" { onRename?(); return }
             // Namen antippen springt zum ersten passenden Eintrag
             if !cmd, let ch = e.charactersIgnoringModifiers, ch.count == 1, ch.first!.isLetter || ch.first!.isNumber,
                let i = items.firstIndex(where: { $0.name.lowercased().hasPrefix(ch.lowercased()) }) { select(i) } else { super.keyDown(with: e) }
@@ -348,6 +418,7 @@ final class ViewerView: CanvasView {
     var onFolderFlip: ((Bool) -> Void)?
     var onDelete: (() -> Void)?
     var onMove: (() -> Void)?
+    var onRename: (() -> Void)?
     private let hud = NSTextField(labelWithString: "")
     private var hudOn = true
     private var zoom: CGFloat?           // Bildschirmpunkte je Bildpixel; nil = eingepasst
@@ -424,6 +495,13 @@ final class ViewerView: CanvasView {
         let i = keep.firstIndex { $0.offset >= index } ?? keep.count - 1
         items = keep.map(\.element)
         if items.isEmpty { close() } else { go(i) }
+    }
+    /// Umbenannte Dateien austauschen, ohne die Stelle zu verlieren
+    func replace(_ new: [String: Item]) {
+        guard items.contains(where: { new[$0.url.path] != nil }) else { return }
+        let p = page
+        items = items.map { new[$0.url.path] ?? $0 }
+        page = p; prefetch(); update()
     }
     func say(_ s: String) { note = s; update() }
 
@@ -516,6 +594,7 @@ final class ViewerView: CanvasView {
             case "l": turns -= 1; offset = .zero; update()
             case "r": turns += 1; offset = .zero; update()
             case "v": onMove?()
+            case "u": onRename?()
             case "s": toggleSlideshow()
             default: super.keyDown(with: e)
             }

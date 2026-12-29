@@ -126,6 +126,8 @@ final class Bench {
 
         if FileOps.forced != nil { bin(a, a0) }
 
+        naming(a)
+
         // Echte Maus: Rahmen aufziehen, dann auf die Ordnerkachel ziehen
         ui { m.go(base) }
         for i in 0..<2 { try! fm.copyItem(at: src[i].url, to: base.appendingPathComponent("lose\(i).jpg")) }
@@ -139,6 +141,65 @@ final class Bench {
         usleep(1_500_000); idle("Ziehen")
         say((sums(z).count == 3 ? "OK      " : "HINWEIS ") + "Ziehen mit der Maus auf einen Ordner: \(sums(z).count - 1) von 2 angekommen")
         try? fm.removeItem(at: base)
+    }
+    /// Umbenennen: einzeln am Namen, Konflikt, Groß/Klein, Serie, Ordner; jeweils mit Rückgängig.
+    private func naming(_ a: URL) {
+        let fm = FileManager.default
+        // Ausgangslage: genau die Dateien, die gerade da sind
+        let s0 = sums(a), all = Set(s0.values)
+        ui { m.go(a) }; _ = wait("Umbenennen") { m.folder.path == a.path && !m.grid.loading && m.grid.items.count == s0.count }
+        func type(_ s: String) {
+            ui { m.grid.editor!.stringValue = s; _ = m.grid.control(m.grid.editor!, textView: NSTextView(), doCommandBy: #selector(NSResponder.insertNewline(_:))) }
+            idle("Umbenennen")
+        }
+        ui { m.window.makeFirstResponder(m.grid); m.grid.select(3) }
+        let old = ui { m.grid.current!.name }, other = ui { m.grid.items[5].name }
+        key(32, "u"); check("U öffnet das Namensfeld", ui { m.grid.editor?.stringValue } == (old as NSString).deletingPathExtension)
+        shot("19-umbenennen")
+        type((other as NSString).deletingPathExtension)
+        check("Vorhandener Name wird abgelehnt, Feld bleibt offen", ui { m.grid.editor != nil } && sums(a) == s0)
+        type("Zieleinlauf")
+        check("Umbenannt, Endung und Inhalt erhalten", sums(a)["Zieleinlauf.jpg"] == s0[old] && sums(a)[old] == nil && sums(a).count == s0.count)
+        check("Umbenanntes bleibt markiert", ui { m.grid.current?.name } == "Zieleinlauf.jpg")
+        key(32, "u"); type("ZIELEINLAUF")
+        check("Nur Groß/Klein geändert", (try? fm.contentsOfDirectory(atPath: a.path))?.contains("ZIELEINLAUF.jpg") == true)
+        for _ in 0..<2 { ui { m.undoLast() }; idle("Rückgängig") }
+        check("Rückgängig: alter Name", sums(a) == s0)
+        _ = wait("Liste") { !m.grid.loading && m.grid.items.count == s0.count }
+
+        func series(_ base: String) {
+            ui { m.renameChosen(); m.dialog!.type(base) }
+            _ = wait("Dialog") { m.window.attachedSheet != nil }
+            if base == "Gardasee" { shot("20-serie") }
+            ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertFirstButtonReturn) }; usleep(300_000); idle("Serie")
+        }
+        ui { m.grid.selectAll(nil) }
+        series("Gardasee")
+        let g = sums(a)
+        check("Serie: alle durchnummeriert, kein Bild verloren", g.count == s0.count && g["Gardasee 01.jpg"] != nil && g[String(format: "Gardasee %02d.jpg", s0.count)] != nil && Set(g.values) == all)
+        ui { m.grid.select(names: ["Gardasee 02.jpg", "Gardasee 03.jpg", "Gardasee 04.jpg"]) }
+        series("Gardasee")
+        let h = sums(a)
+        check("Serie mit belegten Nummern überschreibt nichts", h.count == s0.count && Set(h.values) == all && h["Gardasee 01.jpg"] == g["Gardasee 01.jpg"])
+        for _ in 0..<2 { ui { m.undoLast() }; idle("Rückgängig") }
+        check("Rückgängig: alle alten Namen", sums(a) == s0)
+        _ = wait("Liste") { !m.grid.loading && m.grid.items.count == s0.count }
+        let n = s0.keys.sorted()
+        ui { FileOps.shared.rename(zip(n, n.dropFirst() + [n[0]]).map { FileOps.Step(from: a.appendingPathComponent($0), to: a.appendingPathComponent($1)) }) { _ in } }; idle("Ringtausch")
+        let r = sums(a)
+        check("Ringtausch der Namen ohne Verlust", Set(r.keys) == Set(n) && zip(n, n.dropFirst()).allSatisfy { r[$1] == s0[$0] })
+        ui { m.undoLast() }; idle("Rückgängig"); check("Ringtausch zurück", sums(a) == s0)
+
+        // Ordner: eine frühere Löschung muss danach noch rückgängig gehen
+        ui { m.go(a) }; _ = wait("Liste") { !m.grid.loading && m.grid.items.count == s0.count }
+        ui { m.grid.select(0) }; key(117, ""); idle("Löschen")
+        ui { m.goUp() }; _ = wait("hoch") { !m.grid.loading && m.grid.current?.name == a.lastPathComponent }
+        key(120, ""); type("Quelle neu")
+        let b = a.deletingLastPathComponent().appendingPathComponent("Quelle neu")
+        check("Ordner umbenannt", !fm.fileExists(atPath: a.path) && sums(b).count == s0.count - 1)
+        check("Ordner im Baum umbenannt", ui { m.grid.current?.name } == "Quelle neu")
+        ui { m.undoLast() }; idle("Rückgängig"); check("Ordnername zurück", fm.fileExists(atPath: a.path) && !fm.fileExists(atPath: b.path))
+        ui { m.undoLast() }; idle("Rückgängig"); check("Löschung davor auch noch zurück", sums(a) == s0)
     }
     /// Eigener Papierkorb: Anzeige im Baum, Zurücklegen, alte Tage getrennt löschen, leeren.
     private func bin(_ a: URL, _ a0: [String: String]) {

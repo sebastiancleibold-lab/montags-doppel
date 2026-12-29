@@ -13,13 +13,14 @@ final class Node {
 }
 
 /// Ordnerbaum. Unterordner werden erst beim Aufklappen und immer im Hintergrund gelesen.
-final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
+final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate, NSMenuDelegate {
     let view = NSOutlineView()
     private(set) var roots: [Node] = []
     private var bins: [FileOps.Bin] = []
     func show(_ b: [FileOps.Bin]) { bins = b; reloadRoots() }
     var onPick: ((URL) -> Void)?
     var onDrop: ((URL) -> Void)?
+    var onRename: ((URL) -> Void)?
     var onConnect: ((String) -> Void)?
     private var silent = false
     private let queue = DispatchQueue(label: "tree", qos: .userInitiated, attributes: .concurrent)
@@ -36,8 +37,17 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         view.delegate = self
         view.autosaveExpandedItems = false
         view.registerForDraggedTypes([.fileURL])
+        let m = NSMenu()
+        m.delegate = self
+        view.menu = m
         reloadRoots()
     }
+    func menuNeedsUpdate(_ m: NSMenu) {
+        m.removeAllItems()
+        guard let n = view.item(atRow: view.clickedRow) as? Node, !roots.contains(where: { $0 === n }) else { return }
+        m.addItem(withTitle: "Ordner umbenennen", action: #selector(renameClicked), keyEquivalent: "").target = self
+    }
+    @objc private func renameClicked() { if let n = view.item(atRow: view.clickedRow) as? Node { onRename?(n.url) } }
     /// Freigaben merken, damit sie auch getrennt im Baum stehen und sich mit einem Klick verbinden lassen.
     func reloadRoots() {
         let home = FileManager.default.homeDirectoryForCurrentUser
@@ -83,6 +93,21 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
                 let w = n.waiting; n.waiting = []
                 w.forEach { $0() }
             }
+        }
+    }
+    /// Ein Ordner heißt jetzt anders: nur diese Zeile austauschen, der Rest bleibt aufgeklappt.
+    func renamed(_ old: URL, _ new: URL) {
+        func find(_ n: Node) -> Node? {
+            guard let k = n.kids else { return nil }
+            if k.contains(where: { $0.url.path == old.path }) { return n }
+            for c in k where old.path.hasPrefix(c.url.path + "/") { if let f = find(c) { return f } }
+            return nil
+        }
+        for r in roots where !r.bin {
+            guard let p = find(r), let i = p.kids?.firstIndex(where: { $0.url.path == old.path }) else { continue }
+            p.kids![i] = Node(new, new.lastPathComponent)
+            p.kids!.sort { $0.title.localizedStandardCompare($1.title) == .orderedAscending }
+            silent = true; view.reloadItem(p, reloadChildren: true); silent = false
         }
     }
     func forget() { roots.forEach { $0.kids = nil }; view.reloadData() }

@@ -59,8 +59,16 @@ hole() { # Hersteller Modell Endung Ziel
   case "$F" in "") return;; http*) U="$F";; /*) U="https://raw.pixls.us$F";; *) U="$B$F";; esac
   curl -sfL --max-time 120 -o "$D/$4.part" "$U" && mv "$D/$4.part" "$D/$4"
 }
-hole Nikon D750 nef nikon-d750.nef & hole Nikon D90 nef nikon-d90.nef & hole Nikon "Z%206" nef nikon-z6.nef &
-hole Nikon D850 nef nikon-d850.nef & hole Apple "iPhone%2012%20Pro" dng iphone-proraw.dng & hole Apple "iPhone%2014%20Pro" dng iphone14-proraw.dng & wait
+liste() { curl -sL --max-time 30 "https://raw.pixls.us/data/$1" | grep -oiE 'href="[^"?]+"' | cut -d'"' -f2 | grep -v '^\.\.'; }
+if [ ! -s "$D/fertig" ]; then
+  curl -s -o /dev/null --max-time 30 -w "raw.pixls.us: HTTP %{http_code}\n" https://raw.pixls.us/data/ || true
+  liste "" | grep -iE "nikon|apple" || true
+  liste Nikon/ | tr '\n' ' ' | cut -c1-600; echo; liste Apple/ | tr '\n' ' ' | cut -c1-600; echo
+  for m in D750 D90 D850 "Z%206" "NIKON%20D750" "NIKON%20Z%206"; do hole Nikon "$m" nef "nikon-$m.nef" & done
+  for m in $(liste Apple/ | tr -d / | head -12); do hole Apple "$m" dng "apple-$m.dng" & done
+  for n in 61 62; do curl -sfL --max-time 90 -o "$D/beispiel$n.nef" "https://www.samplefiles.org/?dl_id=$n" || echo "Beispiel $n nicht ladbar"; done
+  wait; ls "$D"/*.nef >/dev/null 2>&1 && touch "$D/fertig" && echo ok > "$D/fertig"
+fi
 cp "$D"/*.nef "$D"/*.dng "$T/roh-echt/" 2>/dev/null || true
 cat > "$T/psd.swift" <<'S'
 import Foundation

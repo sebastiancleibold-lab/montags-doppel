@@ -67,6 +67,15 @@ final class ThumbStore {
         let h = SHA256.hash(data: Data(it.key.utf8)).prefix(16).map { String(format: "%02x", $0) }.joined()
         return dir.appendingPathComponent(String(h.prefix(2))).appendingPathComponent(h + ".jpg")
     }
+    /// Umbenannt: fertige Vorschau unter dem neuen Namen weiterverwenden statt neu übers Netz zu lesen.
+    func carry(_ old: Item, to new: Item) {
+        if let t = get(old) { mem.setObject(t, forKey: new.key as NSString, cost: (t.image.map { $0.bytesPerRow * $0.height } ?? 0) + 100) }
+        let a = file(old), b = file(new)
+        DispatchQueue.global(qos: .utility).async {
+            try? FileManager.default.createDirectory(at: b.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try? FileManager.default.copyItem(at: a, to: b)
+        }
+    }
     private func put(_ it: Item, _ t: Thumb) {
         mem.setObject(t, forKey: it.key as NSString, cost: (t.image.map { $0.bytesPerRow * $0.height } ?? 0) + 100)
         DispatchQueue.main.async { self.onReady?(it) }

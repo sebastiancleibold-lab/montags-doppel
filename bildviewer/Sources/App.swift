@@ -95,6 +95,14 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         grid.registerForDraggedTypes([.fileURL])
         grid.onDelete = { [unowned self] in deleteChosen() }
         grid.onMove = { [unowned self] in moveChosen() }
+        grid.onRename = { [unowned self] in renameChosen() }
+        grid.onNamed = { [unowned self] it, s in rename(it, s) }
+        viewer.onRename = { [unowned self] in renameChosen() }
+        tree.onRename = { [unowned self] u in
+            sub.state = .off
+            editAfterLoad = u.lastPathComponent
+            go(u.deletingLastPathComponent(), select: u.lastPathComponent)
+        }
         grid.onDrop = { [unowned self] it in move(grid.chosen, to: it.url) }
         viewer.onDelete = { [unowned self] in deleteChosen() }
         viewer.onMove = { [unowned self] in moveChosen() }
@@ -221,6 +229,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         if select == nil, open == nil, !listing.images.isEmpty, listing.dirs.isEmpty { i = 0 }
         grid.show(all, select: i)
         summary()
+        if let n = editAfterLoad, grid.current?.name == n { editAfterLoad = nil; window.makeFirstResponder(grid); grid.editName() }
         if open != nil, let it = grid.current, !it.isDir { openViewer(it) }
     }
     private func summary() {
@@ -326,9 +335,11 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
     private var chosen: [Item] { viewer.isHidden ? grid.chosen : viewer.current.map { [$0] } ?? [] }
     /// Solange ein Dialog offen ist, dürfen Tastenkürzel nicht auf die Bilder dahinter wirken.
-    private static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
+    static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
     /// Symbol direkt aus der App: Der Weg über den Symboldienst des Systems kann die Oberfläche sekundenlang anhalten.
     static func alert() -> NSAlert { let a = NSAlert(); if let i = icon { a.icon = i }; return a }
+    /// Wird gerade ein Name getippt, gehören ⌘⌫, ⌘Z und ⌘C dem Textfeld.
+    private var typing: NSText? { NSApp.keyWindow?.firstResponder as? NSText }
     private var free: Bool { NSApp.modalWindow == nil && window.attachedSheet == nil }
     private func count(_ n: Int) -> String { n == 1 ? "1 Datei" : "\(n) Dateien" }
     private func tell(_ s: String) { status.stringValue = s; if !viewer.isHidden { viewer.say(s) } }
@@ -347,9 +358,9 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         }
         summary()
     }
-    private func finished(_ o: FileOps.Outcome, _ text: String) {
-        takeOut(Set(o.done.map(\.from.path)))
-        for s in o.done { cache[s.to.deletingLastPathComponent().path] = nil }
+    private func finished(_ o: FileOps.Outcome, _ text: String, gone: Bool = true) {
+        if gone { takeOut(Set(o.done.map(\.from.path))) }
+        if gone { for s in o.done { cache[s.to.deletingLastPathComponent().path] = nil } }
         countBins()
         if !o.done.isEmpty { tell(text + "     ⌘Z macht rückgängig") }
         guard !o.errors.isEmpty else { return }
@@ -374,6 +385,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         }
     }
     @objc func deleteChosen() {
+        if let t = typing { return t.doCommand(by: #selector(NSResponder.deleteToBeginningOfLine(_:))) }
         guard picker == nil, free else { return }
         let files = chosen.map(\.url)
         guard !files.isEmpty else { return NSSound.beep() }
@@ -410,12 +422,14 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         p.beginSheetModal(for: window) { [self] r in if r == .OK, let u = p.url { move(c, to: u.standardizedFileURL) } }
     }
     @objc func undoLast() {
+        if let t = typing { t.undoManager?.undo(); return }
         guard free else { return }
         guard FileOps.shared.pending == 0 else { return tell("Einen Moment, die letzte Aktion läuft noch") }
         guard FileOps.shared.canUndo else { return tell("Nichts rückgängig zu machen") }
         FileOps.shared.undo { [self] o in
             let dirs = Set((o.done.map { $0.to } + o.done.map { $0.from }).map { $0.deletingLastPathComponent().path })
             dirs.forEach { cache[$0] = nil }
+            followFolders(o)
             ThumbStore.shared.forget(); PictureStore.shared.forgetBroken()
             countBins()
             let note = o.errors.isEmpty ? "\(count(o.done.count)) zurückgelegt" : "Nicht zurückgelegt: " + o.errors[0]
@@ -429,6 +443,82 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         }
     }
     private var pendingNote: String?
+
+    // MARK: Umbenennen
+
+    private var editAfterLoad: String?
+    private(set) var dialog: RenameDialog?
+    @objc func renameChosen() {
+        guard free, picker == nil else { return }
+        guard !inBin else { return tell("Im Papierkorb wird nicht umbenannt, erst zurücklegen") }
+        if viewer.isHidden, grid.marks.count <= 1 { return grid.editName() }       // auch Ordner
+        let c = chosen
+        guard !c.isEmpty else { return NSSound.beep() }
+        let own = Set(c.map(\.url.path))
+        let d = RenameDialog(c, taken: Set(listing.images.filter { !own.contains($0.url.path) }.map { $0.name.lowercased() }))
+        dialog = d
+        d.run(window) { [self] names in start(Array(zip(c, names))) }
+    }
+    /// Einzeln, direkt am Namen. Gibt es den Namen schon, bleibt das Feld offen.
+    private func rename(_ it: Item, _ stem: String) -> String? {
+        let n = Names.full(stem, like: it)
+        if let p = Names.problem(stem) { tell(p); return p }
+        let dir = it.url.deletingLastPathComponent().path
+        if grid.items.contains(where: { $0 !== it && $0.name.lowercased() == n.lowercased() && $0.url.deletingLastPathComponent().path == dir }) {
+            let p = "„\(n)“ gibt es hier schon"; tell(p); return p
+        }
+        start([(it, n)])
+        return nil
+    }
+    private func start(_ jobs: [(Item, String)]) {
+        let jobs = jobs.filter { $0.0.name != $0.1 }
+        guard !jobs.isEmpty else { return }
+        let steps = jobs.map { FileOps.Step(from: $0.0.url, to: $0.0.url.deletingLastPathComponent().appendingPathComponent($0.1)) }
+        // Gleich mit neuem Namen zeigen, damit Tabulator und Weiterblättern nicht warten müssen
+        relabel(Dictionary(zip(jobs.map(\.0.url.path), steps.map(\.to)), uniquingKeysWith: { a, _ in a }))
+        FileOps.shared.rename(steps) { [self] o in
+            let asked = Dictionary(steps.map { ($0.from.path, $0.to.path) }, uniquingKeysWith: { a, _ in a })
+            followFolders(o)
+            if !o.errors.isEmpty || o.done.contains(where: { asked[$0.from.path] != $0.to.path }) { cache = [:]; go(folder, history: false, select: o.done.first?.to.lastPathComponent) }
+            finished(o, o.done.count == 1 ? "Umbenannt in „\(o.done[0].to.lastPathComponent)“" : "\(count(o.done.count)) umbenannt", gone: false)
+        }
+    }
+    /// Tauscht Einträge der Ansicht gegen gleiche mit neuem Namen; die Vorschauen ziehen mit um.
+    private func relabel(_ new: [String: URL]) {
+        func swap(_ it: Item) -> Item {
+            guard let u = new[it.url.path] else { return it }
+            let i = Item(url: u, isDir: it.isDir, size: it.size, mtime: it.mtime)
+            if !it.isDir { ThumbStore.shared.carry(it, to: i) }
+            return i
+        }
+        var map: [String: Item] = [:]
+        func all(_ a: [Item]) -> [Item] { a.map { it in let n = swap(it); if n !== it { map[it.url.path] = n }; return n } }
+        var l = Listing()
+        l.dirs = all(listing.dirs); l.images = all(listing.images)
+        FS.sort(&l.dirs, .name)
+        if !deep { cache[folder.path] = l }
+        let keep = grid.marks.count > 1 || new.count > 1 ? Set(new.values.map(\.lastPathComponent)) : []
+        let cur = grid.current.map { map[$0.url.path]?.name ?? $0.name }
+        let at = grid.enclosingScrollView?.contentView.bounds.origin ?? .zero
+        if deep {
+            listing = l
+            grid.show(l.images, select: l.images.firstIndex { $0.name == cur } ?? 0)
+        } else { apply(l, select: cur, open: nil) }
+        if !keep.isEmpty { grid.select(names: keep) }
+        if viewer.isHidden { grid.scroll(at); grid.scrollToSelection() } else { viewer.replace(map) }
+    }
+    /// Umbenannte Ordner in Baum, Verlauf, Zielliste und Rückgängig-Liste nachziehen.
+    private func followFolders(_ o: FileOps.Outcome) {
+        for s in o.folders {
+            let a = s.from.path
+            cache = cache.filter { $0.key != a && !$0.key.hasPrefix(a + "/") }
+            back = back.map(s.apply); forth = forth.map(s.apply)
+            Targets.follow(s.apply)
+            tree.renamed(s.from, s.to)
+            let here = s.apply(folder)
+            if here.path != folder.path { folder = here; go(here, history: false) }
+        }
+    }
 
     @objc func footLeft() { inBin ? restoreChosen() : moveChosen() }
     @objc func footRight() { inBin ? emptyTrash() : deleteChosen() }
@@ -545,6 +635,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         NSWorkspace.shared.activateFileViewerSelecting(c.isEmpty ? [grid.current?.url ?? folder] : c)
     }
     @objc func copyFile() {
+        if let t = typing { return t.copy(nil) }
         let c = chosen
         guard !c.isEmpty else { return }
         NSPasteboard.general.clearContents(); NSPasteboard.general.writeObjects(c.map { $0.url as NSURL })
@@ -600,6 +691,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         Verschieben und Löschen (überall)
         Papierkorb der QNAP: links im Baum, dort zurücklegen oder leeren
         V, dann Ziffer des Zielordners; oder auf einen Ordner ziehen
+        U oder Klick auf den Namen: umbenennen; Tabulator geht zum nächsten
         ⌘⌫ oder Entf: in den Papierkorb, ⌘Z macht rückgängig
 
         Buchstabe springt zum Namen, ⌘R neu einlesen, ⌘K QNAP
@@ -633,6 +725,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     }
     func applicationDidFinishLaunching(_ n: Notification) {
         menu()
+        if let i = MainController.icon { NSApp.applicationIconImage = i }     // sonst holt jeder Dialog das Symbol beim Systemdienst
         main = MainController()
         NSApp.activate(ignoringOtherApps: true)
         let a = CommandLine.arguments
@@ -662,7 +755,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         add("Durchblick", [("Über Durchblick", #selector(NSApplication.orderFrontStandardAboutPanel(_:)), "", c), ("-", nil, "", c),
                            ("Durchblick ausblenden", #selector(NSApplication.hide(_:)), "h", c), ("Beenden", #selector(NSApplication.terminate(_:)), "q", c)])
         add("Ablage", [("Ordner öffnen …", #selector(MainController.openFolder), "o", c), ("Mit QNAP verbinden …", #selector(MainController.connect), "k", c),
-                       ("-", nil, "", c), ("Verschieben …", #selector(MainController.moveChosen), "", c), ("Löschen", #selector(MainController.deleteChosen), "\u{8}", c),
+                       ("-", nil, "", c), ("Verschieben …", #selector(MainController.moveChosen), "", c), ("Umbenennen", #selector(MainController.renameChosen), "", c), ("Löschen", #selector(MainController.deleteChosen), "\u{8}", c),
                        ("Papierkorb der Freigabe zeigen", #selector(MainController.showTrash), "", c), ("Papierkorb der Freigabe leeren …", #selector(MainController.emptyTrash), "", c), ("-", nil, "", c),
                        ("Im Finder zeigen", #selector(MainController.reveal), "r", [.command, .shift])])
         add("Bearbeiten", [("Rückgängig", #selector(MainController.undoLast), "z", c), ("-", nil, "", c), ("Ausschneiden", #selector(NSText.cut(_:)), "x", c), ("Datei kopieren", #selector(MainController.copyFile), "c", c),
