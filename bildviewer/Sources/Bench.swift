@@ -40,10 +40,20 @@ final class Bench {
         ui { m.window.setFrame(NSScreen.main!.visibleFrame, display: true) }
         say("Bildschirmgröße der Ansicht: \(PictureStore.shared.maxPx) px, \(ProcessInfo.processInfo.activeProcessorCount) Kerne, Netz-Simulation: \(IO.simMBps) MB/s, \(IO.simLatency * 1000) ms")
         let folder = (try? FS.list(dir))?.dirs.first?.url ?? dir
+        let probe = (try? FS.list(folder))?.images ?? []
+        for it in probe.prefix(3) {
+            let a = now(), d = IO.readHead(it.url, 96 << 10), b = now()
+            let i = d.flatMap { Pix.embeddedThumb($0) }, c = now()
+            let s = IO.source(it, whole: true), f = now()
+            let g = s.flatMap { Pix.decode($0, max: ThumbStore.px) }, h = now()
+            say(String(format: "Einzelschritte %@ (%d KB): Anfang lesen %.1f, Mini-Bild %@ %.1f, ganz lesen %.1f, verkleinern %@ %.1f ms", it.name, Int(it.size) / 1024, b - a,
+                       i.map { "\($0.width)x\($0.height)" } ?? "fehlt", c - b, f - c, g.map { "\($0.width)" } ?? "-", h - f))
+        }
 
         ui { m.go(folder) }
         let tList = wait("Liste") { !m.grid.items.isEmpty }
         let tQuick = wait("grob") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+        say("davon noch grob: \(ui { m.grid.visibleItems.filter { ThumbStore.shared.get($0)?.sharp == false }.count })")
         shot("1-grob")
         let n = ui { m.grid.visibleItems.count }
         let tSharp = wait("scharf") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }

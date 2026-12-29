@@ -2,7 +2,7 @@
 # Testbilder: echte Fotos (picsum.photos), 12 MP, mit EXIF-Mini-Bild wie aus einer Kamera.
 set -euo pipefail
 T="$1"; mkdir -p "$T/roh" "$T/fotos" "$T/formate" "$T/riesig"
-seq 10 64 | xargs -P 8 -I{} sh -c "curl -sfL --max-time 60 -o '$T/roh/{}.jpg' https://picsum.photos/id/{}/4000/3000.jpg || rm -f '$T/roh/{}.jpg'"
+[ "$(ls "$T/roh" | wc -l)" -gt 40 ] || seq 10 64 | xargs -P 8 -I{} sh -c "curl -sfL --max-time 60 -o '$T/roh/{}.jpg' https://picsum.photos/id/{}/4000/3000.jpg || rm -f '$T/roh/{}.jpg'"
 ls "$T/roh" | wc -l
 cat > "$T/mk.swift" <<'S'
 import Foundation
