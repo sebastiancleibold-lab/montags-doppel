@@ -390,6 +390,11 @@ final class Bench {
                 _ = wait("groß \(it.name)") { m.viewer.isSharp || PictureStore.shared.isBroken(it) }
                 say("        groß nach \(Int(now() - a)) ms: " + ui { PictureStore.shared.get(it)?.info ?? "NICHT LESBAR" })
                 check("Format \(it.name): groß", ui { PictureStore.shared.get(it) != nil })
+                check("Format \(it.name): unverzerrt, wie die Vorschau", ui {
+                    guard let p = PictureStore.shared.get(it), let t = mine else { return false }
+                    let r = p.full.width / p.full.height
+                    return abs(r / (CGFloat(p.image.width) / CGFloat(p.image.height)) - 1) < 0.04 && abs(r / (CGFloat(t.width) / CGFloat(t.height)) - 1) < 0.04
+                })
                 shot("15-" + it.name.replacingOccurrences(of: ".", with: "-"))
                 key(53, "\u{1b}")
             }

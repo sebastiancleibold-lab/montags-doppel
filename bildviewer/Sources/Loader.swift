@@ -234,6 +234,12 @@ final class PictureStore {
         var w = pr[kCGImagePropertyPixelWidth] as? CGFloat ?? CGFloat(r.width)
         var h = pr[kCGImagePropertyPixelHeight] as? CGFloat ?? CGFloat(r.height)
         if (pr[kCGImagePropertyOrientation] as? Int ?? 1) >= 5 { swap(&w, &h) }
+        if made != nil {
+            // Manche Nikon-Dateien liefern das JPEG schon hochkant, obwohl die Rohdaten quer liegen: Es zählt, was gezeigt wird
+            let shown = CGFloat(r.width) / CGFloat(r.height)
+            if (w > h) != (shown > 1) { swap(&w, &h) }
+            if abs(shown / (w / h) - 1) > 0.03 { if shown > 1 { h = (w / shown).rounded() } else { w = (h * shown).rounded() } }
+        }
         put(it, Picture(r, CGSize(width: w, height: h), Self.describe(it, pr, Int(w), Int(h)), full || r.width >= Int(w)))
         ThumbStore.shared.adopt(it, r)
     }
@@ -246,7 +252,7 @@ final class PictureStore {
         }
         if let m = (p[kCGImagePropertyTIFFDictionary] as? [CFString: Any])?[kCGImagePropertyTIFFModel] as? String { parts.append(m) }
         if let t = ex[kCGImagePropertyExifExposureTime] as? Double, t > 0 { parts.append(t < 0.5 ? "1/\(Int((1 / t).rounded())) s" : "\(t) s") }
-        if let f = ex[kCGImagePropertyExifFNumber] as? Double { parts.append("f/\(f)") }
+        if let f = ex[kCGImagePropertyExifFNumber] as? Double { parts.append("f/" + String(format: "%g", (f * 10).rounded() / 10)) }
         if let i = (ex[kCGImagePropertyExifISOSpeedRatings] as? [Int])?.first { parts.append("ISO \(i)") }
         return parts.joined(separator: "   ")
     }
