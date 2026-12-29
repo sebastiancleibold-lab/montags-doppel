@@ -683,7 +683,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         a.messageText = "Tasten"
         a.informativeText = """
         Übersicht
-        Pfeile wählen, Eingabe öffnet, Rücktaste einen Ordner hoch
+        Pfeile wählen, Eingabe öffnet, Rücktaste oder Kachel „…“ einen Ordner hoch
         ⌘→ / ⌘← nächster / voriger Ordner mit Bildern
         ⌘-Klick, ⇧-Klick, ⇧-Pfeile, Rahmen ziehen, ⌘A: mehrere auswählen
 
