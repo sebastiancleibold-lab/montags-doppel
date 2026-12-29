@@ -1,0 +1,29 @@
+name: Bildviewer (Mac-App)
+on:
+  push:
+    paths: ['bildviewer/**', '.github/workflows/bildviewer.yml']
+    branches-ignore: [main]
+permissions:
+  contents: read
+jobs:
+  bau:
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - run: bildviewer/build.sh
+      - run: bildviewer/testdaten.sh "$RUNNER_TEMP/t"
+      - name: Test und Messung, lokale Platte
+        run: |
+          mkdir -p out/lokal
+          DURCHBLICK_CACHE=$RUNNER_TEMP/c1 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/lokal"
+      - name: Test und Messung, nachgestelltes Netzlaufwerk
+        if: always()
+        run: |
+          mkdir -p out/netz
+          DURCHBLICK_SIM_MBPS=60 DURCHBLICK_SIM_MS=4 DURCHBLICK_CACHE=$RUNNER_TEMP/c2 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/netz"
+      - if: always()
+        run: mkdir -p out && cp bildviewer/build/Durchblick.zip out/ || true
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: durchblick, path: out, retention-days: 14 }

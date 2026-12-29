@@ -1,0 +1,138 @@
+import AppKit
+import ImageIO
+
+/// Selbsttest: bedient die echte Oberfläche, misst Zeiten und macht Bildschirmfotos.
+/// Aufruf: Durchblick --messen <Bilderordner> <Ausgabeordner>
+final class Bench {
+    private let m: MainController, dir: URL, out: URL
+    private var log: [String] = []
+    init(_ m: MainController, _ d: String, _ o: String) { self.m = m; dir = URL(fileURLWithPath: d); out = URL(fileURLWithPath: o) }
+
+    func start() { Thread { self.run() }.start() }
+    private func ui<T>(_ f: () -> T) -> T { DispatchQueue.main.sync(execute: f) }
+    private func now() -> Double { CFAbsoluteTimeGetCurrent() * 1000 }
+    private func wait(_ what: String, _ f: () -> Bool) -> Double {
+        let t = now()
+        while !ui(f) { usleep(1000); if now() - t > 60000 { say("ZEITÜBERSCHREITUNG: \(what)"); exit(2) } }
+        return now() - t
+    }
+    private func say(_ s: String) { print(s); fflush(stdout); log.append(s) }
+    private func shot(_ n: String) {
+        usleep(400_000)
+        let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/sbin/screencapture")
+        p.arguments = ["-x", out.appendingPathComponent(n + ".png").path]
+        try? p.run(); p.waitUntilExit()
+    }
+    private func stat(_ n: String, _ a: [Double]) {
+        let s = a.sorted()
+        say(String(format: "%@: Median %.1f ms, 95%% %.1f ms, max %.1f ms (n=%d)", n, s[s.count / 2], s[min(s.count - 1, Int(Double(s.count) * 0.95))], s.last!, s.count))
+    }
+    private func key(_ code: UInt16, _ ch: String, _ f: NSEvent.ModifierFlags = []) {
+        ui {
+            let e = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: f, timestamp: 0, windowNumber: m.window.windowNumber,
+                                     context: nil, characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: code)!
+            m.window.firstResponder?.keyDown(with: e)
+        }
+    }
+    private func check(_ n: String, _ ok: Bool) { say((ok ? "OK      " : "FEHLER  ") + n) }
+
+    private func run() {
+        ui { m.window.setFrame(NSScreen.main!.visibleFrame, display: true) }
+        say("Bildschirmgröße der Ansicht: \(PictureStore.shared.maxPx) px, \(ProcessInfo.processInfo.activeProcessorCount) Kerne, Netz-Simulation: \(IO.simMBps) MB/s, \(IO.simLatency * 1000) ms")
+        let folder = (try? FS.list(dir))?.dirs.first?.url ?? dir
+
+        ui { m.go(folder) }
+        let tList = wait("Liste") { !m.grid.items.isEmpty }
+        let tQuick = wait("grob") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+        shot("1-grob")
+        let n = ui { m.grid.visibleItems.count }
+        let tSharp = wait("scharf") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
+        say(String(format: "Ordner öffnen, %d Bilder: Liste %.0f ms, %d sichtbare Vorschauen %.0f ms, scharf %.0f ms", ui { m.grid.items.count }, tList, n, tList + tQuick, tList + tQuick + 400 + tSharp))
+        usleep(1_500_000)
+        shot("2-uebersicht")
+
+        // Durchblättern mit kurzem Hinsehen
+        let first = ui { m.grid.items.first { !$0.isDir }! }
+        ui { m.openViewer(first) }
+        say(String(format: "Erstes Bild groß: %.0f ms", wait("erstes") { m.viewer.isSharp }))
+        usleep(600_000)
+        shot("3-bild")
+        for pause in [500, 200, 0] {
+            var t: [Double] = []
+            for _ in 0..<25 {
+                usleep(UInt32(pause) * 1000)
+                let a = now(); ui { m.viewer.step(1) }
+                _ = wait("Blättern") { m.viewer.isSharp }
+                t.append(now() - a)
+            }
+            stat("Weiterblättern nach \(pause) ms Hinsehen, bis scharf", t)
+        }
+        // Zum Vergleich: jedes Bild erst beim Anzeigen vollständig öffnen
+        let sample = ui { Array(m.viewer.items.suffix(12)) }
+        stat("Vergleich ohne Vorausladen, volle Auflösung", sample.map { it in
+            let a = now()
+            if let s = IO.source(it, whole: true), let i = CGImageSourceCreateImageAtIndex(s, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary) { _ = Pix.render(i) }
+            return now() - a
+        })
+
+        // Bedienung
+        let i0 = ui { m.viewer.index }
+        key(49, " "); check("Leertaste blättert weiter", ui { m.viewer.index } == i0 + 1)
+        key(51, "\u{7f}"); check("Rücktaste blättert zurück", ui { m.viewer.index } == i0)
+        _ = wait("scharf") { m.viewer.isSharp }
+        let fitW = ui { m.viewer.pic.bounds.width }
+        key(18, "1"); check("1 = Originalgröße", ui { m.viewer.pic.bounds.width } > fitW)
+        let tFull = wait("volle Auflösung") { PictureStore.shared.get(m.viewer.current!)?.isFull == true }
+        say(String(format: "Volle Auflösung beim Zoomen nach %.0f ms", tFull))
+        shot("4-zoom")
+        key(29, "0"); check("0 = einpassen", abs(ui { m.viewer.pic.bounds.width } - fitW) < 1)
+        let old = ui { m.folder }
+        key(119, ""); key(124, "")
+        _ = wait("nächster Ordner") { m.folder != old && m.viewer.index == 0 }
+        check("Nach dem letzten Bild weiter in \(ui { m.folder }.lastPathComponent)", true)
+        _ = wait("scharf") { m.viewer.isSharp }
+        shot("5-naechster-ordner")
+        key(53, "\u{1b}"); check("Esc schließt die Ansicht", ui { m.viewer.isHidden })
+        let here = ui { m.folder }
+        ui { m.goUp() }
+        _ = wait("hoch") { !m.grid.items.isEmpty }
+        check("Ordner hoch, vorheriger Ordner ist markiert", ui { m.grid.current?.name } == here.lastPathComponent)
+        shot("6-ordner")
+        key(36, "\r"); _ = wait("hinein") { m.folder.path == here.path }
+        check("Eingabe öffnet Ordner", true)
+
+        // Zweiter Besuch: aus dem Zwischenspeicher
+        ThumbStore.shared.forget()
+        ui { m.go(folder) }
+        let again = wait("erneut") { !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
+        say(String(format: "Zweiter Besuch, alle sichtbaren Vorschauen scharf: %.0f ms", again))
+        // Weiterscrollen
+        var sc: [Double] = []
+        for _ in 0..<8 {
+            let a = now()
+            key(121, "")
+            _ = wait("Scrollen") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+            sc.append(now() - a); usleep(300_000)
+        }
+        stat("Seite weiterscrollen, bis alle Vorschauen da", sc)
+
+        let formats = dir.deletingLastPathComponent().appendingPathComponent("formate")
+        if FileManager.default.fileExists(atPath: formats.path) {
+            ui { m.go(formats) }
+            _ = wait("Formate") { !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
+            for it in ui({ m.grid.items }) { check("Format \(it.name)", (ThumbStore.shared.get(it)?.image != nil) == !it.name.contains("kaputt")) }
+            shot("7-formate")
+        }
+        let huge = dir.deletingLastPathComponent().appendingPathComponent("riesig")
+        if FileManager.default.fileExists(atPath: huge.path) {
+            let a = now()
+            ui { m.go(huge) }
+            _ = wait("Riesig") { !m.grid.items.isEmpty }
+            say(String(format: "Ordner mit %d Dateien gelistet: %.0f ms", ui { m.grid.items.count }, now() - a))
+            key(119, ""); check("Ende springt ans Ende", ui { m.grid.selected } == ui { m.grid.items.count } - 1)
+            _ = wait("Riesig Ende") { m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
+        }
+        try? log.joined(separator: "\n").write(to: out.appendingPathComponent("messung.txt"), atomically: true, encoding: .utf8)
+        exit(log.contains { $0.hasPrefix("FEHLER") } ? 1 : 0)
+    }
+}
