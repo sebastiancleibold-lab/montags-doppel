@@ -28,7 +28,7 @@ final class Bench {
     private func now() -> Double { CFAbsoluteTimeGetCurrent() * 1000 }
     private func wait(_ what: String, _ f: () -> Bool) -> Double {
         let t = now()
-        while !ui(f) { usleep(1000); if now() - t > 60000 { say("ZEITÜBERSCHREITUNG: \(what)"); exit(2) } }
+        while !ui(f) { usleep(1000); if now() - t > 30000 { say("ZEITÜBERSCHREITUNG: \(what) | \(ui { "\(m.folder.lastPathComponent), \(m.grid.items.count) Einträge, \(m.grid.chosen.count) gewählt, Baum: " + m.tree.roots.map(\.title).joined(separator: ", ") }) | Papierkörbe: \(FileOps.bins().map { "\($0.volume.path) \($0.files)" })"); shot("zeit"); exit(2) } }
         return now() - t
     }
     private func say(_ s: String) { print(s); fflush(stdout); log.append(s) }

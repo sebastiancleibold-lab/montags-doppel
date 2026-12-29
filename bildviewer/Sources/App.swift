@@ -533,10 +533,11 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     /// Zählt die Papierkörbe im Hintergrund neu; auf Wunsch mit Hinweis auf alte Bilder.
     func countBins(remind: Bool = false) {
         binRemind = binRemind || remind
-        if binTimer != nil { return }           // mehrere Löschungen kurz hintereinander: nur einmal zählen
-        binTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [self] _ in
+        if binWaiting { return }           // mehrere Löschungen kurz hintereinander: nur einmal zählen
+        binWaiting = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [self] in
             let r = binRemind
-            binTimer = nil; binRemind = false; binCount += 1
+            binWaiting = false; binRemind = false; binCount += 1
             let n = binCount
             FileOps.shared.queue.async {            // nach den laufenden Dateiaktionen, damit die Zahl stimmt
                 let b = FileOps.bins()
@@ -548,7 +549,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             }
         }
     }
-    private var binTimer: Timer?, binRemind = false, binCount = 0
+    private var binWaiting = false, binRemind = false, binCount = 0
     /// Höchstens einmal am Tag je Laufwerk. Gelöscht wird nur auf ausdrücklichen Klick.
     private func remindOld(_ b: FileOps.Bin) {
         let key = "remind " + b.volume.path, d = UserDefaults.standard

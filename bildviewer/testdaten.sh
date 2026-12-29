@@ -51,25 +51,16 @@ du -sh "$T"/fotos; ls -la "$T"/formate | head -30
 
 # Echte Kameradateien (raw.pixls.us, CC0) und PSD
 D="$T/roh/echt"; mkdir -p "$D" "$T/roh-echt"
-hole() { # Hersteller Modell Endung Ziel
-  [ -s "$D/$4" ] && return
-  B="https://raw.pixls.us/data/$1/$2/"
-  F=$(curl -sfL --max-time 30 "$B" | grep -oiE "href=\"[^\"]+\.$3\"" | head -1 | cut -d'"' -f2) || true
-  echo "$1 $2: ${F:-nichts gefunden}"
-  case "$F" in "") return;; http*) U="$F";; /*) U="https://raw.pixls.us$F";; *) U="$B$F";; esac
-  curl -sfL --max-time 120 -o "$D/$4.part" "$U" && mv "$D/$4.part" "$D/$4"
-}
-liste() { curl -sL --max-time 30 "https://raw.pixls.us/data/$1" | grep -oiE 'href="[^"?]+"' | cut -d'"' -f2 | grep -v '^\.\.'; }
-if [ ! -s "$D/fertig" ]; then
-  curl -s -o /dev/null --max-time 30 -w "raw.pixls.us: HTTP %{http_code}\n" https://raw.pixls.us/data/ || true
-  liste "" | grep -iE "nikon|apple" || true
-  liste Nikon/ | tr '\n' ' ' | cut -c1-600; echo; liste Apple/ | tr '\n' ' ' | cut -c1-600; echo
-  for m in D750 D90 D850 "Z%206" "NIKON%20D750" "NIKON%20Z%206"; do hole Nikon "$m" nef "nikon-$m.nef" & done
-  for m in $(liste Apple/ | tr -d / | head -12); do hole Apple "$m" dng "apple-$m.dng" & done
+if ! ls "$D"/*.nef >/dev/null 2>&1; then
   for n in 61 62; do curl -sfL --max-time 90 -o "$D/beispiel$n.nef" "https://www.samplefiles.org/?dl_id=$n" || echo "Beispiel $n nicht ladbar"; done
-  wait; ls "$D"/*.nef >/dev/null 2>&1 && touch "$D/fertig" && echo ok > "$D/fertig"
+  G=drewnoakes/metadata-extractor-images
+  curl -sfL --max-time 30 "https://api.github.com/repos/$G/git/trees/HEAD?recursive=1" | grep -oiE '"path": *"[^"]+\.(nef|dng)"' | cut -d'"' -f4 > "$T/raws.txt" || echo "Beispielliste nicht ladbar"
+  wc -l < "$T/raws.txt"; head -40 "$T/raws.txt"
+  { grep -i 'nef$' "$T/raws.txt" | head -6; grep -iE 'apple|iphone' "$T/raws.txt" | head -2; grep -i 'dng$' "$T/raws.txt" | head -2; } | sort -u | while read -r f; do
+    b=$(basename "$f"); curl -sfL --max-time 60 -o "$D/${b// /_}" "https://raw.githubusercontent.com/$G/HEAD/${f// /%20}" || echo "Beispiel $f nicht ladbar"
+  done
 fi
-cp "$D"/*.nef "$D"/*.dng "$T/roh-echt/" 2>/dev/null || true
+find "$D" -type f -size +100k \( -iname "*.nef" -o -iname "*.dng" \) -exec cp {} "$T/roh-echt/" \;
 cat > "$T/psd.swift" <<'S'
 import Foundation
 import ImageIO
