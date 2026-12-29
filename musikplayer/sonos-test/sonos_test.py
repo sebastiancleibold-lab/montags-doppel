@@ -45,25 +45,48 @@ class Mischer:
     def laden(self, i, pfad):
         d = self.decks[i]
         with self.sperre:
-            if d.an or d.laedt:
-                raise ValueError('Dieser Plattenspieler läuft noch')
+            if d.laedt:
+                raise ValueError('Hier wird gerade schon ein Titel geladen')
             d.laedt = True
         try:
             pcm = dekodieren(pfad)
             with self.sperre:
+                # Ein hörbarer Titel läuft bis hierher weiter, danach direkt der neue
+                d.an = d.an and self.hoerbar(i)
                 d.pcm, d.pos, d.name = pcm, 0, os.path.basename(pfad)
         finally:
             d.laedt = False
 
+    def hoerbar(self, i):
+        return (1 - self.regler if i == 0 else self.regler) > .02 or bool(self.fahrt)
+
+    def start(self, i):
+        with self.sperre:
+            d, anderer = self.decks[i], self.decks[1 - i]
+            if d.an:
+                d.an = False
+                return
+            if not len(d.pcm):
+                raise ValueError('Hier liegt noch kein Titel')
+            if d.pos >= len(d.pcm):
+                d.pos = 0
+            d.an = True
+            if not anderer.an:           # sonst bliebe der Titel stumm
+                self.fahrt, self.regler = None, float(i)
+
     def uebergang(self, sekunden):
         with self.sperre:
             ziel = 0.0 if self.regler >= .5 else 1.0
-            neu = self.decks[int(ziel)]
+            neu, alt = self.decks[int(ziel)], self.decks[1 - int(ziel)]
             if not len(neu.pcm):
                 raise ValueError('Auf dem anderen Plattenspieler liegt noch kein Titel')
-            if neu.pos >= len(neu.pcm):
+            if self.fahrt:
+                raise ValueError('Es läuft schon ein Übergang')
+            if not neu.an and neu.pos >= len(neu.pcm) - 2 * RATE:
                 neu.pos = 0
             neu.an = True
+            if not alt.an:
+                sekunden = 0
             self.fahrt = (ziel, 1 / (max(.05, sekunden) * RATE))
 
     def _block(self):
@@ -581,11 +604,7 @@ class App:
         if was == 'laden':
             m.laden(int(d['deck']), self._pfad(d['titel']))
         elif was == 'start':
-            with m.sperre:
-                k = m.decks[int(d['deck'])]
-                if k.pos >= len(k.pcm):
-                    k.pos = 0
-                k.an = bool(len(k.pcm)) and not k.an
+            m.start(int(d['deck']))
         elif was == 'springen':
             with m.sperre:
                 k = m.decks[int(d['deck'])]
@@ -605,7 +624,7 @@ class App:
             with m.sperre:
                 m.piep, self.piep_zeit = RATE // 5, time.monotonic()
         elif was == 'gehoert':
-            if self.piep_zeit:
+            if self.piep_zeit and time.monotonic() - self.piep_zeit < 20:
                 self.gemessen.append(round(time.monotonic() - self.piep_zeit, 2))
                 self.piep_zeit = 0
         elif was == 'suchen':
@@ -624,11 +643,12 @@ class App:
     def stand(self):
         m, a = self.mischer, self.aus
         return dict(
-            decks=[dict(name=k.name, an=k.an, laedt=k.laedt, pos=k.pos / 2 / RATE, dauer=len(k.pcm) / 2 / RATE) for k in m.decks],
+            decks=[dict(name=k.name, an=k.an, laedt=k.laedt, stumm=k.an and not m.hoerbar(i), pos=k.pos / 2 / RATE,
+                        dauer=len(k.pcm) / 2 / RATE) for i, k in enumerate(m.decks)],
             regler=m.regler, faehrt=bool(m.fahrt), test=bool(a.merk), zustand=a.zustand, aussetzer=a.aussetzer,
             seit=int(time.time() - a.start) if a.start else 0, fehler=a.fehler, hoerer=self.hoerer, stroeme=self.stroeme,
             anfragen=self.anfragen, status=a.status, variante=a.variante,
-            wartet=bool(self.piep_zeit), gemessen=self.gemessen[-8:],
+            wartet=bool(self.piep_zeit) and time.monotonic() - self.piep_zeit < 20, gemessen=self.gemessen[-8:],
             raeume=[dict(id=i, name=r['name'], dabei=i in a.merk) for i, r in sorted(a.raeume.items(), key=lambda x: x[1]['name'])])
 
 
@@ -652,7 +672,7 @@ async function los(b,d={}){$('f').textContent='';try{const r=await fetch('/'+b,{
 for(const i of [0,1]){const e=$('d'+i);e.innerHTML=`<div class="m">Plattenspieler ${'AB'[i]}</div><div class="t"></div><input type="range" min="0" step="1" aria-label="Stelle im Titel ${'AB'[i]}"><div class="z" style="margin-top:8px"><button></button><span class="m"></span></div>`;
 const r=e.querySelector('input');r.oninput=()=>zieht=1;r.onchange=()=>{zieht=0;los('springen',{deck:i,sek:+r.value})};e.querySelector('button').onclick=()=>los('start',{deck:i})}
 let rk='';
-function zeig(s){S=s;s.decks.forEach((d,i)=>{const e=$('d'+i),r=e.querySelector('input');e.querySelector('.t').textContent=d.laedt?'wird geladen …':d.name||'noch leer';if(!zieht){r.max=d.dauer||1;r.value=d.pos}const b=e.querySelector('button');b.textContent=d.an?'Pause':'Start';b.disabled=!d.dauer;e.querySelector('span').textContent=z(d.pos)+' / '+z(d.dauer)});
+function zeig(s){S=s;s.decks.forEach((d,i)=>{const e=$('d'+i),r=e.querySelector('input');e.querySelector('.t').textContent=d.laedt?'wird geladen …':d.name||'noch leer';if(!zieht){r.max=d.dauer||1;r.value=d.pos}const b=e.querySelector('button');b.textContent=d.an?'Pause':'Start';b.disabled=!d.dauer;e.querySelector('span').textContent=z(d.pos)+' / '+z(d.dauer)+(d.stumm?' · stumm, Regler steht auf der anderen Seite':'')});
 const k=JSON.stringify([s.raeume,s.test]);if(k!==rk){rk=k;const a=[...document.querySelectorAll('#rs input[type=checkbox]:checked')].map(x=>x.value);$('rs').replaceChildren(...s.raeume.map(r=>{const l=document.createElement('label'),c=document.createElement('input');l.className='z';l.style.gap='6px';c.type='checkbox';c.value=r.id;c.checked=r.dabei||a.includes(r.id);c.disabled=s.test;l.append(c,r.name);if(r.dabei){const v=document.createElement('input');v.type='range';v.min=0;v.max=40;v.value=12;v.style.width='110px';v.setAttribute('aria-label','Lautstärke '+r.name);v.onchange=()=>los('laut',{raum:r.id,wert:+v.value});l.append(v)}return l}))}
 $('vb').disabled=s.test||!s.raeume.length;$('tr').disabled=!s.test;$('su').disabled=s.test;$('ue').disabled=s.faehrt;if(document.activeElement!==$('rg')||s.faehrt)$('rg').value=s.regler;
 $('st').textContent=s.test?`${s.zustand==='PLAYING'?'Sonos spielt':S.fehler?'Kein Ton':'Sonos lädt den Strom …'} · seit ${z(s.seit)} · Aussetzer: ${s.aussetzer} · Verbindungen: ${s.stroeme}`:'Startet leise mit Lautstärke 12. Beim Beenden kommt der alte Stand zurück.';if(s.fehler)$('f').textContent=s.fehler;
