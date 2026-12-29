@@ -13,13 +13,26 @@ final class Item {
     let key: String
     var index = 0
 
-    init(url: URL, isDir: Bool, size: Int64, mtime: Date) {
+    let page: Int                       // nur PDF, ab 0
+    private var pages: [Int: Item] = [:]
+    /// Dieselbe Datei, andere Seite (nur Hauptthread)
+    func at(_ p: Int) -> Item {
+        if p == page { return self }
+        if let i = pages[p] { return i }
+        let i = Item(url: url, isDir: false, size: size, mtime: mtime, page: p)
+        pages[p] = i
+        return i
+    }
+    var isPDF: Bool { ext == "pdf" }
+
+    init(url: URL, isDir: Bool, size: Int64, mtime: Date, page: Int = 0) {
+        self.page = page
         self.url = url
         self.name = url.lastPathComponent
         self.isDir = isDir
         self.size = size
         self.mtime = mtime
-        self.key = "\(url.path)|\(size)|\(Int(mtime.timeIntervalSince1970))"
+        self.key = "\(url.path)|\(size)|\(Int(mtime.timeIntervalSince1970))" + (page > 0 ? "|\(page)" : "")
     }
     var ext: String { url.pathExtension.lowercased() }
     var isJPEG: Bool { ["jpg", "jpeg", "jpe", "jfif"].contains(ext) }
@@ -42,7 +55,7 @@ enum FS {
     static let imageExts: Set<String> = [
         "jpg", "jpeg", "jpe", "jfif", "png", "gif", "bmp", "tif", "tiff", "heic", "heif", "hif", "avif", "webp",
         "psd", "tga", "ico", "icns", "jp2", "j2k", "dng", "cr2", "cr3", "crw", "nef", "nrw", "arw", "sr2", "srf",
-        "orf", "rw2", "raf", "pef", "srw", "raw", "3fr", "iiq", "exr", "hdr",
+        "orf", "rw2", "raf", "pef", "srw", "raw", "3fr", "iiq", "exr", "hdr", "pdf",
     ]
     static let packageExts: Set<String> = [
         "app", "photoslibrary", "photolibrary", "aplibrary", "bundle", "framework", "pkg", "lrdata", "lrlibrary",

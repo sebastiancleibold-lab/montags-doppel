@@ -11,6 +11,10 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 - Die nächsten fünf Bilder und das vorige werden in Bildschirmgröße vorausgeladen, die volle Auflösung erst beim Zoomen.
 - Bei jedem Scrollen oder Blättern wird die Warteliste ersetzt, Überholtes wird nicht mehr begonnen.
 
+## Formate
+- Alles, was macOS lesen kann: JPEG, HEIC, PNG, TIFF, GIF, WebP, PSD (Gesamtbild) und Kamera-Rohdaten. Aus NEF, DNG usw. wird gezielt das eingebettete JPEG gelesen (`Raw.swift`).
+- PDF (`Pdf.swift`): ↓ ↑ blättert Seiten, → ← wechselt die Datei.
+
 ## Verschieben und Löschen
 - Überschreibt nie: Bei gleichem Namen am Ziel wird „ (2)“ angehängt. ⌘Z macht rückgängig, solange die App läuft.
 - Löschen nutzt den Mac-Papierkorb. Auf Netzlaufwerken gibt es ihn nicht, dort wandert die Datei nach `@Durchblick-Papierkorb/<Datum>/<alter Pfad>` auf derselben Freigabe.

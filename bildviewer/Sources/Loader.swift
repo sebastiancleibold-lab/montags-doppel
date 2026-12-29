@@ -95,7 +95,7 @@ final class ThumbStore {
         if get(it)?.sharp == true { return }
         if get(it) == nil, fromDisk(it) { return }
         var img: CGImage?
-        if let r = RawPreview.read(it), let s = CGImageSourceCreateWithData(r.jpeg as CFData, nil), let i = Pix.decode(s, max: Self.px, turn: false) {
+        if it.isPDF { img = Pdf.render(it.url, page: 0, max: CGFloat(Self.px))?.image } else if let r = RawPreview.read(it), let s = CGImageSourceCreateWithData(r.jpeg as CFData, nil), let i = Pix.decode(s, max: Self.px, turn: false) {
             img = Pix.render(i, orientation: r.orientation)
         } else if let s = IO.source(it, whole: it.isJPEG) {
             if !it.isJPEG { img = Pix.decode(s, max: Self.px, always: false) }
@@ -107,7 +107,7 @@ final class ThumbStore {
     }
     /// Beim Betrachten fällt die Vorschau nebenbei ab, die Datei muss kein zweites Mal übers Netz.
     func adopt(_ it: Item, _ big: CGImage) {
-        if get(it)?.sharp == true { return }
+        if it.page > 0 || get(it)?.sharp == true { return }
         let s = min(1, CGFloat(Self.px) / CGFloat(max(big.width, big.height)))
         guard let r = Pix.render(big, scale: s) else { return }
         put(it, Thumb(r, sharp: true))
@@ -143,7 +143,8 @@ final class Picture {
     let full: CGSize       // Originalgröße, bereits gedreht
     let info: String
     let isFull: Bool
-    init(_ i: CGImage, _ f: CGSize, _ info: String, _ isFull: Bool) { image = i; full = f; self.info = info; self.isFull = isFull }
+    let pages: Int
+    init(_ i: CGImage, _ f: CGSize, _ info: String, _ isFull: Bool, pages: Int = 1) { self.pages = pages; image = i; full = f; self.info = info; self.isFull = isFull }
     var cost: Int { image.bytesPerRow * image.height }
 }
 
@@ -199,6 +200,14 @@ final class PictureStore {
     }
     private func load(_ it: Item, full: Bool) {
         if let p = get(it), p.isFull || !full { return }
+        if it.isPDF {
+            guard let r = Pdf.render(it.url, page: it.page, max: full ? Pdf.fullPx : CGFloat(maxPx), space: space) else { put(it, nil); return }
+            let n = r.pages == 1 ? "1 Seite" : "Seite \(it.page + 1) von \(r.pages)"
+            put(it, Picture(r.image, r.full, n + "   " + ByteCountFormatter.string(fromByteCount: it.size, countStyle: .file),
+                            full || CGFloat(maxPx) >= Pdf.fullPx, pages: r.pages))
+            ThumbStore.shared.adopt(it, r.image)
+            return
+        }
         // Rohdaten: das mitgelieferte JPEG der Kamera; nur wenn es deutlich kleiner als das Foto ist, beim Zoomen die Rohdaten selbst
         let raw = RawPreview.read(it)
         let header = raw == nil ? nil : CGImageSourceCreateWithURL(it.url as CFURL, nil)

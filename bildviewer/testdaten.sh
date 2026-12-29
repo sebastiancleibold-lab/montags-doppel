@@ -75,3 +75,28 @@ swiftc "$T/psd.swift" -o "$T/psd" && "$T/psd" "$S" "$T/roh-echt/foto.psd"
 # PSD mit Ebenen, geschrieben mit derselben Bibliothek wie im Editor Bildwerk
 node "$(dirname "$0")/ebenen-psd.js" "$T/roh-echt/ebenen.psd" || echo "Ebenen-PSD nicht erzeugt"
 ls -la "$T/roh-echt"
+
+mkdir -p "$T/pdf"
+cat > "$T/pdf.swift" <<'S'
+import AppKit
+let d = CommandLine.arguments[1], pic = NSImage(contentsOfFile: CommandLine.arguments[2])!
+func make(_ n: String, _ pages: Int, _ o: [CFString: Any] = [:]) {
+    var b = CGRect(x: 0, y: 0, width: 595, height: 842)
+    let c = CGContext(URL(fileURLWithPath: d + "/" + n) as CFURL, mediaBox: &b, o as CFDictionary)!
+    for p in 1...pages {
+        var land = CGRect(x: 0, y: 0, width: 842, height: 595)
+        let box = p == 3 ? land : b
+        c.beginPDFPage(p == 3 ? [kCGPDFContextMediaBox: Data(bytes: &land, count: MemoryLayout<CGRect>.size)] as CFDictionary : nil)
+        NSGraphicsContext.current = NSGraphicsContext(cgContext: c, flipped: false)
+        ("Testseite \(p)" as NSString).draw(at: NSPoint(x: 50, y: box.height - 90), withAttributes: [.font: NSFont.boldSystemFont(ofSize: 34)])
+        let t = String(repeating: "Dieser Text prüft, ob kleine Schrift beim Hineinzoomen scharf bleibt. ", count: 12)
+        (t as NSString).draw(in: NSRect(x: 50, y: box.height - 260, width: box.width - 100, height: 150), withAttributes: [.font: NSFont.systemFont(ofSize: 11)])
+        pic.draw(in: NSRect(x: 50, y: 60, width: 320, height: 240))
+        c.endPDFPage()
+    }
+    c.closePDF()
+}
+make("drei-seiten.pdf", 3); make("einseitig.pdf", 1); make("gesperrt.pdf", 1, [kCGPDFContextUserPassword: "geheim", kCGPDFContextOwnerPassword: "geheim2"])
+S
+swiftc "$T/pdf.swift" -o "$T/pdfmk" && "$T/pdfmk" "$T/pdf" "$S"
+cp "$S" "$T/pdf/foto.jpg"; ls -la "$T/pdf"

@@ -283,6 +283,26 @@ final class Bench {
                 check("Mini-Bild \(it.name) liegt richtig", Self.difference(a, b) < 14)
             }
         }
+        let pdfs = dir.deletingLastPathComponent().appendingPathComponent("pdf")
+        if FileManager.default.fileExists(atPath: pdfs.path) {
+            ui { m.go(pdfs) }
+            _ = wait("PDF") { !m.grid.loading && !m.grid.items.isEmpty && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0)?.sharp == true } }
+            for it in ui({ m.grid.items }) { check("PDF-Vorschau \(it.name)", (ThumbStore.shared.get(it)?.image != nil) != it.name.contains("gesperrt")) }
+            shot("16-pdf-uebersicht")
+            let i = ui { m.grid.items.firstIndex { $0.name == "drei-seiten.pdf" }! }
+            let a = now(); ui { m.openViewer(m.grid.items[i]) }; _ = wait("PDF groß") { m.viewer.isSharp }
+            say("PDF groß nach \(Int(now() - a)) ms, " + ui { PictureStore.shared.get(m.viewer.shown!)!.info })
+            key(125, ""); _ = wait("Seite 2") { m.viewer.isSharp }
+            check("↓ blättert auf Seite 2", ui { m.viewer.page } == 1 && ui { PictureStore.shared.get(m.viewer.shown!)!.info }.hasPrefix("Seite 2 von 3"))
+            shot("17-pdf-seite2")
+            key(18, "1"); _ = wait("PDF scharf") { PictureStore.shared.get(m.viewer.shown!)?.isFull == true }; shot("18-pdf-zoom"); key(29, "0")
+            key(126, ""); check("↑ blättert zurück", ui { m.viewer.page } == 0)
+            key(125, ""); key(125, ""); _ = wait("Seite 3") { m.viewer.isSharp }
+            check("Seite 3 ist quer (gedrehte Seite)", ui { let f = PictureStore.shared.get(m.viewer.shown!)!.full; return f.width > f.height })
+            key(125, ""); check("Nach der letzten Seite kommt die nächste Datei", ui { m.viewer.index == i + 1 && m.viewer.page == 0 })
+            key(123, ""); key(124, ""); check("→ wechselt sofort die Datei", ui { m.viewer.index } == i + 1)
+            key(53, "\u{1b}")
+        }
         let raws = dir.deletingLastPathComponent().appendingPathComponent("roh-echt")
         if let l = try? FS.list(raws), !l.images.isEmpty {
             for it in l.images {

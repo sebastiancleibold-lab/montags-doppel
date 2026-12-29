@@ -30,7 +30,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         build()
         ThumbStore.shared.onReady = { [unowned self] it in
             grid.refresh(it)
-            if !viewer.isHidden, it === viewer.current { viewer.update() }
+            if !viewer.isHidden, it === viewer.shown { viewer.update() }
             if it === preview.item { preview.update() }
         }
         PictureStore.shared.onReady = { [unowned self] it in
@@ -221,14 +221,14 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         deleteButton.title = inBin ? "Papierkorb leeren …" : "Löschen  ⌘⌫"
         moveButton.isEnabled = !c.isEmpty; deleteButton.isEnabled = inBin ? !listing.images.isEmpty : !c.isEmpty
         if grid.marks.count > 1 {
-            status.stringValue = "\(c.count) \(c.count == 1 ? "Bild" : "Bilder") ausgewählt (\(ByteCountFormatter.string(fromByteCount: c.reduce(0) { $0 + $1.size }, countStyle: .file)))"
+            status.stringValue = "\(c.count) \(c.count == 1 ? "Datei" : "Dateien") ausgewählt (\(ByteCountFormatter.string(fromByteCount: c.reduce(0) { $0 + $1.size }, countStyle: .file)))"
             return
         }
         let f = NumberFormatter(); f.numberStyle = .decimal; f.locale = Locale(identifier: "de_DE")
         let n = listing.images.count, d = listing.dirs.count
         let bytes = listing.images.reduce(Int64(0)) { $0 + $1.size }
         var parts: [String] = []
-        if n > 0 || d == 0 { parts.append("\(f.string(from: n as NSNumber)!) \(n == 1 ? "Bild" : "Bilder")" + (n > 0 ? " (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))" : "")) }
+        if n > 0 || d == 0 { parts.append("\(f.string(from: n as NSNumber)!) \(listing.images.contains { $0.isPDF } ? (n == 1 ? "Datei" : "Dateien") : (n == 1 ? "Bild" : "Bilder"))" + (n > 0 ? " (\(ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)))" : "")) }
         if d > 0 { parts.append("\(d) Ordner") }
         status.stringValue = parts.joined(separator: ", ") + "     Eingabetaste öffnet, Rücktaste geht einen Ordner hoch"
     }
@@ -322,7 +322,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     /// Symbol direkt aus der App: Der Weg über den Symboldienst des Systems kann die Oberfläche sekundenlang anhalten.
     static func alert() -> NSAlert { let a = NSAlert(); if let i = icon { a.icon = i }; return a }
     private var free: Bool { NSApp.modalWindow == nil && window.attachedSheet == nil }
-    private func count(_ n: Int) -> String { n == 1 ? "1 Bild" : "\(n) Bilder" }
+    private func count(_ n: Int) -> String { n == 1 ? "1 Datei" : "\(n) Dateien" }
     private func tell(_ s: String) { status.stringValue = s; if !viewer.isHidden { viewer.say(s) } }
 
     /// Nimmt die Bilder sofort aus der Ansicht; die Dateien folgen im Hintergrund.
@@ -458,7 +458,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         guard free, viewer.isHidden, picker == nil else { return }
         d.set(Date(), forKey: key)
         let a = Self.alert()
-        a.messageText = "Alte Bilder im Papierkorb"
+        a.messageText = "Alte Dateien im Papierkorb"
         a.informativeText = "\(count(b.oldFiles)) (\(size(b.oldBytes))) liegen seit mindestens 30 Tagen im Papierkorb auf „\(name(b))“. Sollen sie endgültig gelöscht werden? Neuere bleiben liegen."
         a.addButton(withTitle: "Später"); a.addButton(withTitle: "Papierkorb ansehen"); a.addButton(withTitle: "Endgültig löschen")
         a.beginSheetModal(for: window) { [self] r in
@@ -586,6 +586,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
         Bildansicht
         Leertaste, →, Mausrad: nächstes Bild; Rücktaste, ←: voriges
+        PDF: ↓ ↑ oder Mausrad blättert Seiten, → ← wechselt die Datei
         Nach dem letzten Bild geht es im nächsten Ordner weiter
         ⌘→ / ⌘← nächster / voriger Ordner
         + − Zoom, 0 einpassen, 1 Originalgröße, Doppelklick wechselt

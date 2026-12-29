@@ -105,6 +105,7 @@ final class GridView: NSView, NSDraggingSource {
                     c.interpolationQuality = .medium
                     c.translateBy(x: d.minX, y: d.maxY); c.scaleBy(x: 1, y: -1)
                     c.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+                    if it.isPDF { c.setStrokeColor(NSColor.tertiaryLabelColor.cgColor); c.setLineWidth(1); c.stroke(CGRect(x: 0.5, y: 0.5, width: w - 1, height: h - 1)) }
                     c.restoreGState()
                 } else {
                     ("nicht lesbar" as NSString).draw(in: box.insetBy(dx: 0, dy: thumb / 2 - 8), withAttributes: [
@@ -370,25 +371,41 @@ final class ViewerView: CanvasView {
     override var isOpaque: Bool { true }
 
     var current: Item? { items.indices.contains(index) ? items[index] : nil }
+    /// Seite im PDF, ab 0; bei Bildern immer 0
+    private(set) var page = 0
+    var shown: Item? { current?.at(page) }
+    private var pageCount: Int { shown.flatMap { PictureStore.shared.get($0)?.pages } ?? current.flatMap { PictureStore.shared.get($0)?.pages } ?? 1 }
+    /// Blättert im PDF seitenweise, an dessen Ende (und bei Bildern) zur nächsten Datei.
+    func turn(_ d: Int, crossing: Bool = true) {
+        let p = page + d
+        guard p >= 0, p < pageCount else { return step(d, crossing: crossing) }
+        page = p; zoom = nil; offset = .zero; note = nil; direction = d
+        prefetch(); update()
+    }
     /// Für die Messung: steht das aktuelle Bild in voller Schärfe?
-    var isSharp: Bool { current.map { PictureStore.shared.get($0) != nil && shownKey == $0.key } ?? false }
+    var isSharp: Bool { shown.map { PictureStore.shared.get($0) != nil && shownKey == $0.key } ?? false }
     private var shownKey = ""
 
     func open(_ list: [Item], at i: Int) { items = list; direction = 1; go(i) }
 
     private func go(_ i: Int) {
         guard items.indices.contains(i) else { return }
-        index = i; zoom = nil; offset = .zero; turns = 0; note = nil
+        index = i; page = 0; zoom = nil; offset = .zero; turns = 0; note = nil
         prefetch()
         update()
     }
     private func prefetch() {
         let d = direction
         let near = [0, d, 2 * d, 3 * d, -d, 4 * d, 5 * d].map { index + $0 }.filter(items.indices.contains).map { items[$0] }
-        PictureStore.shared.want(near, full: needsFull)
+        var list = near
+        if let c = current, c.isPDF {
+            let n = pageCount
+            list = [c.at(page)] + [page + d, page + 2 * d, page - d].filter { $0 >= 0 && $0 < n }.map(c.at) + near.dropFirst()
+        }
+        PictureStore.shared.want(list, full: needsFull)
     }
     private var needsFull: Bool {
-        guard let z = zoom, let it = current, let p = PictureStore.shared.get(it), !p.isFull else { return false }
+        guard let z = zoom, let it = shown, let p = PictureStore.shared.get(it), !p.isFull else { return false }
         return p.full.width * z * (window?.backingScaleFactor ?? 2) > CGFloat(p.image.width) * 1.05
     }
     func step(_ d: Int, crossing: Bool = true) {
@@ -406,14 +423,16 @@ final class ViewerView: CanvasView {
     func say(_ s: String) { note = s; update() }
 
     func pictureReady(_ it: Item) {
-        if it === current { update(); if needsFull { prefetch() } }
+        guard it === shown else { return }
+        update()
+        if needsFull || (it.isPDF && pageCount > 1) { prefetch() }      // Seitenzahl ist erst jetzt bekannt
     }
     func update() {
         CATransaction.begin(); CATransaction.setDisableActions(true)
         defer { CATransaction.commit() }
-        guard let it = current else { return }
+        guard let it = shown else { return }
         let p = PictureStore.shared.get(it)
-        let thumb = p == nil ? ThumbStore.shared.get(it)?.image : nil
+        let thumb = p == nil ? (it.page == 0 ? ThumbStore.shared.get(it)?.image : nil) : nil
         if let img = p?.image ?? thumb {
             pic.contents = img
             shownKey = p != nil ? it.key : ""
@@ -440,11 +459,11 @@ final class ViewerView: CanvasView {
     override func layout() { super.layout(); update() }
 
     private var scaleNow: CGFloat {
-        guard let it = current, let p = PictureStore.shared.get(it) else { return 1 }
+        guard let it = shown, let p = PictureStore.shared.get(it) else { return 1 }
         return zoom ?? min(1, fit(turns % 2 != 0 ? CGSize(width: p.full.height, height: p.full.width) : p.full))
     }
     func zoomBy(_ f: CGFloat, at pt: CGPoint? = nil) {
-        guard let it = current, PictureStore.shared.get(it) != nil else { return }
+        guard let it = shown, PictureStore.shared.get(it) != nil else { return }
         setZoom(min(16, max(0.02, scaleNow * f)), at: pt)
     }
     private func setZoom(_ z: CGFloat, at pt: CGPoint? = nil) {
@@ -473,8 +492,10 @@ final class ViewerView: CanvasView {
         switch e.keyCode {
         case 117: if cross { onDelete?() }
         case 51 where e.modifierFlags.contains(.command): if cross { onDelete?() }
-        case 124, 121, 49, 125: if mod { onFolderFlip?(true) } else { step(1, crossing: cross) }
-        case 123, 116, 51, 126: if mod { onFolderFlip?(false) } else { step(-1, crossing: cross) }
+        case 125, 121: if mod { onFolderFlip?(true) } else { turn(1, crossing: cross) }
+        case 126, 116: if mod { onFolderFlip?(false) } else { turn(-1, crossing: cross) }
+        case 124, 49: if mod { onFolderFlip?(true) } else { step(1, crossing: cross) }
+        case 123, 51: if mod { onFolderFlip?(false) } else { step(-1, crossing: cross) }
         case 115: direction = 1; go(0)
         case 119: direction = -1; go(items.count - 1)
         case 53, 36, 76: close()
@@ -509,9 +530,10 @@ final class ViewerView: CanvasView {
             if e.momentumPhase != [] { return }
             if e.phase == .began { wheel = 0 }
             let before = wheel
-            wheel += abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY) ? e.scrollingDeltaX : e.scrollingDeltaY
-            if Int(before / 60) != Int(wheel / 60) { step(wheel < before ? 1 : -1, crossing: false) }
-        } else if e.scrollingDeltaY != 0 { step(e.scrollingDeltaY < 0 ? 1 : -1, crossing: false) }
+            let sideways = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY)
+            wheel += sideways ? e.scrollingDeltaX : e.scrollingDeltaY
+            if Int(before / 60) != Int(wheel / 60) { sideways ? step(wheel < before ? 1 : -1, crossing: false) : turn(wheel < before ? 1 : -1, crossing: false) }
+        } else if e.scrollingDeltaY != 0 { turn(e.scrollingDeltaY < 0 ? 1 : -1, crossing: false) }
     }
     override func magnify(with e: NSEvent) { zoomBy(1 + e.magnification, at: convert(e.locationInWindow, from: nil)) }
     private var dragged = false
