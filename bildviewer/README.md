@@ -14,4 +14,5 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 ## Verschieben und Löschen
 - Überschreibt nie: Bei gleichem Namen am Ziel wird „ (2)“ angehängt. ⌘Z macht rückgängig, solange die App läuft.
 - Löschen nutzt den Mac-Papierkorb. Auf Netzlaufwerken gibt es ihn nicht, dort wandert die Datei nach `@Durchblick-Papierkorb/<Datum>/<alter Pfad>` auf derselben Freigabe.
+- Dieser Papierkorb steht im Baum, dort kann man zurücklegen oder leeren. Beim Start erinnert die App höchstens einmal täglich an Bilder, die seit mindestens 30 Tagen darin liegen. Endgültig gelöscht wird nur nach Rückfrage.
 - Ordner lassen sich bewusst nicht verschieben oder löschen.

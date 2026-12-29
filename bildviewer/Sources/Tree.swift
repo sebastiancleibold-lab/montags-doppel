@@ -5,6 +5,7 @@ final class Node {
     let title: String
     let connect: String?       // smb://…, wenn die Freigabe gerade nicht verbunden ist
     let network: Bool
+    var bin = false            // Papierkorb der Freigabe
     var kids: [Node]?
     var waiting: [() -> Void] = []
     var loading = false
@@ -15,6 +16,8 @@ final class Node {
 final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDelegate {
     let view = NSOutlineView()
     private(set) var roots: [Node] = []
+    private var bins: [FileOps.Bin] = []
+    func show(_ b: [FileOps.Bin]) { bins = b; reloadRoots() }
     var onPick: ((URL) -> Void)?
     var onDrop: ((URL) -> Void)?
     var onConnect: ((String) -> Void)?
@@ -44,6 +47,11 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         for v in vols {
             let u = URL(fileURLWithPath: v.path)
             r.append(Node(u, v.path == "/" ? "Macintosh HD" : u.lastPathComponent, network: v.isNetwork))
+            for b in bins where b.volume.path == v.path && b.files > 0 {
+                let n = Node(b.url, "Papierkorb \(v.path == "/" ? "Mac" : u.lastPathComponent)  (\(b.files) · \(ByteCountFormatter.string(fromByteCount: b.bytes, countStyle: .file)))", network: true)
+                n.bin = true; n.kids = []
+                r.append(n)
+            }
             if v.isNetwork, v.source.hasPrefix("//") { saved[v.path] = "smb:" + v.source }
         }
         UserDefaults.standard.set(saved, forKey: "shares")
@@ -51,8 +59,14 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
             r.append(Node(URL(fileURLWithPath: p), (p as NSString).lastPathComponent + " (nicht verbunden)", connect: s, network: true))
         }
         // Bereits gelesene Zweige behalten
-        roots = r.map { n in roots.first { $0.url == n.url && $0.title == n.title } ?? n }
+        let new = r.map { n in roots.first { $0.url == n.url && $0.title == n.title } ?? n }
+        if new.count == roots.count, zip(new, roots).allSatisfy({ $0 === $1 }) { return }
+        roots = new
+        let sel = (view.item(atRow: view.selectedRow) as? Node)?.url
+        silent = true
         view.reloadData()
+        silent = false
+        if let sel { reveal(sel) }
     }
     private func load(_ n: Node, _ done: @escaping () -> Void = {}) {
         if n.kids != nil { return done() }
@@ -77,7 +91,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
     func reveal(_ u: URL) {
         if let n = view.item(atRow: view.selectedRow) as? Node, n.url.path == u.path { return }
         func inside(_ n: Node) -> Bool { n.url.path == "/" || u.path == n.url.path || u.path.hasPrefix(n.url.path + "/") }
-        guard let root = roots.filter({ $0.connect == nil && inside($0) }).max(by: { $0.url.path.count < $1.url.path.count }) else { return }
+        guard let root = roots.filter({ $0.connect == nil && (!$0.bin || u.path == $0.url.path) && inside($0) }).max(by: { $0.url.path.count < $1.url.path.count }) else { return }
         func walk(_ n: Node) {
             if n.url.path == u.path {
                 let row = view.row(forItem: n)
@@ -107,12 +121,12 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         return n.kids.map { !$0.isEmpty } ?? true
     }
     func outlineView(_ v: NSOutlineView, validateDrop i: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex c: Int) -> NSDragOperation {
-        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil else { return [] }
+        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil, !n.bin else { return [] }
         if c != NSOutlineViewDropOnItemIndex { v.setDropItem(n, dropChildIndex: NSOutlineViewDropOnItemIndex) }
         return .move
     }
     func outlineView(_ v: NSOutlineView, acceptDrop i: NSDraggingInfo, item: Any?, childIndex: Int) -> Bool {
-        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil else { return false }
+        guard i.draggingSource is GridView, let n = item as? Node, n.connect == nil, !n.bin else { return false }
         DispatchQueue.main.async { self.onDrop?(n.url) }
         return true
     }
@@ -135,7 +149,7 @@ final class TreeController: NSObject, NSOutlineViewDataSource, NSOutlineViewDele
         cell.textField?.stringValue = n.title
         cell.textField?.textColor = n.connect == nil ? .labelColor : .secondaryLabelColor
         let root = roots.contains { $0 === n }
-        let sym = !root ? "folder" : n.network ? "externaldrive.connected.to.line.below"
+        let sym = n.bin ? "trash" : !root ? "folder" : n.network ? "externaldrive.connected.to.line.below"
             : n.title == "Benutzerordner" ? "house" : n.title == "Bilder" ? "photo.on.rectangle" : "internaldrive"
         cell.imageView?.image = NSImage(systemSymbolName: sym, accessibilityDescription: nil)
         return cell

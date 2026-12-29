@@ -40,6 +40,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [unowned self] n in
             tree.reloadRoots()
+            countBins(remind: true)
             guard let u = n.userInfo?[NSWorkspace.volumeURLUserInfoKey] as? URL else { return }
             if let w = wantedAfterMount { wantedAfterMount = nil; go(w.path.hasPrefix(u.path) ? w : u); window.makeKeyAndOrderFront(nil) }
         }
@@ -125,8 +126,8 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         status.lineBreakMode = .byTruncatingTail
         status.setContentCompressionResistancePriority(.init(1), for: .horizontal)
         let root = NSView()
-        moveButton.target = self; moveButton.action = #selector(moveChosen)
-        deleteButton.target = self; deleteButton.action = #selector(deleteChosen)
+        moveButton.target = self; moveButton.action = #selector(footLeft)
+        deleteButton.target = self; deleteButton.action = #selector(footRight)
         let foot = NSStackView(views: [status, moveButton, deleteButton])
         for b in [moveButton, deleteButton] { b.bezelStyle = .rounded; b.controlSize = .small; b.font = .systemFont(ofSize: 11); b.refusesFirstResponder = true }
         status.setContentHuggingPriority(.init(1), for: .horizontal)
@@ -158,7 +159,9 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
     // MARK: Ordner
 
-    private var deep: Bool { sub.state == .on }
+    private var inBin: Bool { FileOps.isInTrash(folder) }
+    /// Im Papierkorb immer alles auf einen Blick, sonst nach Häkchen
+    private var deep: Bool { sub.state == .on || inBin }
 
     /// open: "" öffnet den Betrachter beim ersten, "\u{0}" beim letzten, sonst beim genannten Bild.
     func go(_ u: URL, history: Bool = true, select: String? = nil, open: String? = nil, known: Listing? = nil) {
@@ -214,7 +217,9 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     }
     private func summary() {
         let c = grid.chosen
-        moveButton.isEnabled = !c.isEmpty; deleteButton.isEnabled = !c.isEmpty
+        moveButton.title = inBin ? "Zurücklegen" : "Verschieben …  V"
+        deleteButton.title = inBin ? "Papierkorb leeren …" : "Löschen  ⌘⌫"
+        moveButton.isEnabled = !c.isEmpty; deleteButton.isEnabled = inBin ? !listing.images.isEmpty : !c.isEmpty
         if grid.marks.count > 1 {
             status.stringValue = "\(c.count) \(c.count == 1 ? "Bild" : "Bilder") ausgewählt (\(ByteCountFormatter.string(fromByteCount: c.reduce(0) { $0 + $1.size }, countStyle: .file)))"
             return
@@ -313,6 +318,9 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
     private var chosen: [Item] { viewer.isHidden ? grid.chosen : viewer.current.map { [$0] } ?? [] }
     /// Solange ein Dialog offen ist, dürfen Tastenkürzel nicht auf die Bilder dahinter wirken.
+    private static let icon = Bundle.main.url(forResource: "AppIcon", withExtension: "icns").flatMap { NSImage(contentsOf: $0) }
+    /// Symbol direkt aus der App: Der Weg über den Symboldienst des Systems kann die Oberfläche sekundenlang anhalten.
+    static func alert() -> NSAlert { let a = NSAlert(); if let i = icon { a.icon = i }; return a }
     private var free: Bool { NSApp.modalWindow == nil && window.attachedSheet == nil }
     private func count(_ n: Int) -> String { n == 1 ? "1 Bild" : "\(n) Bilder" }
     private func tell(_ s: String) { status.stringValue = s; if !viewer.isHidden { viewer.say(s) } }
@@ -334,12 +342,13 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     private func finished(_ o: FileOps.Outcome, _ text: String) {
         takeOut(Set(o.done.map(\.from.path)))
         for s in o.done { cache[s.to.deletingLastPathComponent().path] = nil }
+        countBins()
         if !o.done.isEmpty { tell(text + "     ⌘Z macht rückgängig") }
         guard !o.errors.isEmpty else { return }
         cache[folder.path] = nil
         if !viewer.isHidden { viewer.close() }
         go(folder, history: false, select: grid.current?.name)
-        let a = NSAlert(); a.alertStyle = .warning
+        let a = Self.alert(); a.alertStyle = .warning
         a.messageText = "\(o.errors.count) von \(o.errors.count + o.done.count) Dateien blieben, wo sie waren"
         a.informativeText = o.errors.prefix(6).joined(separator: "\n")
         a.beginSheetModal(for: window)
@@ -350,14 +359,18 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         Targets.use(dir)
         takeOut(Set(files.map(\.path)))
         tell("Verschiebe \(count(files.count)) nach „\(dir.lastPathComponent)“ …")
-        FileOps.shared.move(files, to: dir) { [self] o in finished(o, "\(count(o.done.count)) nach „\(dir.lastPathComponent)“ verschoben") }
+        FileOps.shared.move(files, to: dir) { [self] o in
+            // Ziel gibt es nicht mehr (und das Laufwerk ist da): Ziffer wieder freigeben
+            if o.done.isEmpty, !FileManager.default.fileExists(atPath: dir.path), !dir.path.hasPrefix("/Volumes/") || FileOps.volume(of: dir)?.path != "/" { Targets.drop(dir) }
+            finished(o, "\(count(o.done.count)) nach „\(dir.lastPathComponent)“ verschoben")
+        }
     }
     @objc func deleteChosen() {
         guard picker == nil, free else { return }
         let files = chosen.map(\.url)
         guard !files.isEmpty else { return NSSound.beep() }
         if files.contains(where: FileOps.isInTrash) {
-            return tell("Liegt schon im Papierkorb. Endgültig löschen: Menü Ablage, Papierkorb der Freigabe leeren")
+            return tell("Liegt schon im Papierkorb. Endgültig löschen: Knopf „Papierkorb leeren …“ unten rechts")
         }
         takeOut(Set(files.map(\.path)))
         tell("Lösche \(count(files.count)) …")
@@ -396,6 +409,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             let dirs = Set((o.done.map { $0.to } + o.done.map { $0.from }).map { $0.deletingLastPathComponent().path })
             dirs.forEach { cache[$0] = nil }
             ThumbStore.shared.forget(); PictureStore.shared.forgetBroken()
+            countBins()
             let note = o.errors.isEmpty ? "\(count(o.done.count)) zurückgelegt" : "Nicht zurückgelegt: " + o.errors[0]
             let back = o.done.first { $0.to.deletingLastPathComponent().path == folder.path }?.to.lastPathComponent
             let big = !viewer.isHidden
@@ -408,33 +422,83 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     }
     private var pendingNote: String?
 
-    @objc func showTrash() {
-        guard let t = trashHere() else { return }
-        sub.state = .on; go(t)
+    @objc func footLeft() { inBin ? restoreChosen() : moveChosen() }
+    @objc func footRight() { inBin ? emptyTrash() : deleteChosen() }
+    private func restoreChosen() {
+        let files = chosen.map(\.url)
+        guard free, !files.isEmpty else { return }
+        takeOut(Set(files.map(\.path)))
+        FileOps.shared.restore(files) { [self] o in finished(o, "\(count(o.done.count)) an den alten Platz zurückgelegt") }
     }
-    private func trashHere() -> URL? {
-        guard let v = FileOps.volume(of: folder), FileManager.default.fileExists(atPath: FileOps.trash(on: v).path) else {
-            tell("Auf diesem Laufwerk gibt es keinen Durchblick-Papierkorb"); return nil
+    private func size(_ b: Int64) -> String { ByteCountFormatter.string(fromByteCount: b, countStyle: .file) }
+
+    /// Zählt die Papierkörbe im Hintergrund neu; auf Wunsch mit Hinweis auf alte Bilder.
+    func countBins(remind: Bool = false) {
+        binRemind = binRemind || remind
+        if binTimer != nil { return }           // mehrere Löschungen kurz hintereinander: nur einmal zählen
+        binTimer = Timer.scheduledTimer(withTimeInterval: 1, repeats: false) { [self] _ in
+            io.async {
+                let b = FileOps.bins()
+                DispatchQueue.main.async { [self] in
+                    let r = binRemind
+                    binTimer = nil; binRemind = false
+                    tree.show(b)
+                    if r { b.filter { $0.oldFiles > 0 }.forEach(remindOld) }
+                }
+            }
         }
-        return FileOps.trash(on: v)
+    }
+    private var binTimer: Timer?, binRemind = false
+    /// Höchstens einmal am Tag je Laufwerk. Gelöscht wird nur auf ausdrücklichen Klick.
+    private func remindOld(_ b: FileOps.Bin) {
+        let key = "remind " + b.volume.path, d = UserDefaults.standard
+        if let last = d.object(forKey: key) as? Date, Calendar.current.isDateInToday(last) { return }
+        guard free, viewer.isHidden, picker == nil else { return }
+        d.set(Date(), forKey: key)
+        let a = Self.alert()
+        a.messageText = "Alte Bilder im Papierkorb"
+        a.informativeText = "\(count(b.oldFiles)) (\(size(b.oldBytes))) liegen seit mindestens 30 Tagen im Papierkorb auf „\(name(b))“. Sollen sie endgültig gelöscht werden? Neuere bleiben liegen."
+        a.addButton(withTitle: "Später"); a.addButton(withTitle: "Papierkorb ansehen"); a.addButton(withTitle: "Endgültig löschen")
+        a.beginSheetModal(for: window) { [self] r in
+            if r == .alertSecondButtonReturn { go(b.url) }
+            if r == .alertThirdButtonReturn { destroy(b.oldDays, "\(count(b.oldFiles)) endgültig gelöscht, \(size(b.oldBytes)) frei") }
+        }
+    }
+    private func name(_ b: FileOps.Bin) -> String { b.volume.path == "/" ? "Mac" : (b.volume.path as NSString).lastPathComponent }
+    private func destroy(_ dirs: [URL], _ text: String) {
+        tell("Papierkorb wird geleert …")
+        FileOps.shared.destroy(dirs) { [self] e in
+            if inBin { cache = [:]; pendingNote = nil; go(folder, history: false) }
+            countBins()
+            tell(e.isEmpty ? text : "Nicht ganz geleert: " + e[0])
+        }
+    }
+    @objc func showTrash() {
+        let here = FileOps.volume(of: folder)?.path
+        io.async {
+            let b = FileOps.bins()
+            DispatchQueue.main.async { [self] in
+                guard let x = b.first(where: { $0.volume.path == here && $0.files > 0 }) ?? b.first(where: { $0.files > 0 }) else { return tell("Der Papierkorb ist leer") }
+                tree.show(b); go(x.url)
+            }
+        }
     }
     @objc func emptyTrash() {
-        guard let t = trashHere() else { return }
+        guard free else { return }
+        let here = FileOps.volume(of: folder)?.path
         io.async {
-            var n = 0, bytes = 0
-            for case let u as URL in FileManager.default.enumerator(at: t, includingPropertiesForKeys: [.fileSizeKey, .isRegularFileKey]) ?? .init() {
-                if let v = try? u.resourceValues(forKeys: [.fileSizeKey, .isRegularFileKey]), v.isRegularFile == true { n += 1; bytes += v.fileSize ?? 0 }
-            }
+            let all = FileOps.bins()
             DispatchQueue.main.async { [self] in
-                let a = NSAlert(); a.alertStyle = .critical
-                a.messageText = "\(n) Dateien endgültig löschen?"
-                a.informativeText = "\(ByteCountFormatter.string(fromByteCount: Int64(bytes), countStyle: .file)) in \(t.path). Das lässt sich nicht rückgängig machen."
-                a.addButton(withTitle: "Abbrechen"); a.addButton(withTitle: "Endgültig löschen")
-                guard a.runModal() == .alertSecondButtonReturn else { return }
-                if FileOps.isInTrash(folder) { sub.state = .off; go(t.deletingLastPathComponent()) }
-                FileOps.shared.queue.async {
-                    let e = Result { try FileManager.default.removeItem(at: t) }
-                    DispatchQueue.main.async { if case .failure(let x) = e { self.tell("Papierkorb nicht ganz geleert: " + x.localizedDescription) } else { self.tell("Papierkorb geleert") } }
+                guard let b = all.first(where: { $0.volume.path == here && $0.files > 0 }) ?? (inBin ? nil : all.first(where: { $0.files > 0 })) else { return tell("Der Papierkorb ist leer") }
+                let a = Self.alert(); a.alertStyle = .critical
+                a.messageText = "Papierkorb auf „\(name(b))“ leeren?"
+                a.informativeText = "\(count(b.files)) (\(size(b.bytes))) werden endgültig gelöscht. Das lässt sich nicht rückgängig machen."
+                    + (b.oldFiles > 0 && b.oldFiles < b.files ? " Davon liegen \(b.oldFiles) seit mindestens 30 Tagen darin." : "")
+                a.addButton(withTitle: "Abbrechen"); a.addButton(withTitle: "Alles endgültig löschen")
+                if b.oldFiles > 0, b.oldFiles < b.files { a.addButton(withTitle: "Nur die alten löschen") }
+                a.beginSheetModal(for: window) { [self] r in
+                    if r == .alertSecondButtonReturn { destroy([b.url], "Papierkorb geleert, \(size(b.bytes)) frei") }
+                    if r == .alertThirdButtonReturn { destroy(b.oldDays, "\(count(b.oldFiles)) endgültig gelöscht, \(size(b.oldBytes)) frei") }
                 }
             }
         }
@@ -451,7 +515,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
     @objc func resize() { UserDefaults.standard.set(size.doubleValue, forKey: "thumb"); grid.thumb = size.doubleValue }
     @objc func toggleSub() { go(folder); window.makeFirstResponder(grid) }
     @objc func reload() {
-        cache = [:]; ThumbStore.shared.forget(); PictureStore.shared.forgetBroken()
+        countBins(); cache = [:]; ThumbStore.shared.forget(); PictureStore.shared.forgetBroken()
         tree.forget(); go(folder, select: grid.current?.name)
     }
     @objc func reveal() {
@@ -468,7 +532,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         if p.runModal() == .OK, let u = p.url { go(u) }
     }
     @objc func connect() {
-        let a = NSAlert()
+        let a = Self.alert()
         a.messageText = "Mit der QNAP verbinden"
         a.informativeText = "Name oder IP-Adresse, auf Wunsch mit Freigabe, z. B. 192.168.178.50/Medien. Benutzer und Passwort fragt macOS selbst ab. Die Freigabe erscheint danach links im Baum und bleibt dort gemerkt."
         let f = NSTextField(frame: NSRect(x: 0, y: 0, width: 300, height: 24))
@@ -503,7 +567,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         go(u, history: false)
     }
     @objc func help() {
-        let a = NSAlert()
+        let a = Self.alert()
         a.messageText = "Tasten"
         a.informativeText = """
         Übersicht
@@ -512,6 +576,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         ⌘-Klick, ⇧-Klick, ⇧-Pfeile, Rahmen ziehen, ⌘A: mehrere auswählen
 
         Verschieben und Löschen (überall)
+        Papierkorb der QNAP: links im Baum, dort zurücklegen oder leeren
         V, dann Ziffer des Zielordners; oder auf einen Ordner ziehen
         ⌘⌫ oder Entf: in den Papierkorb, ⌘Z macht rückgängig
 
@@ -550,6 +615,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         let a = CommandLine.arguments
         if let i = a.firstIndex(of: "--messen"), a.count > i + 2 { Bench(main, a[i + 1], a[i + 2]).start(); return }
         if let u = pending { show(u) } else { main.restore() }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 2) { self.main.countBins(remind: true) }
     }
     /// Beim Beenden laufende Dateiaktionen erst abschließen.
     func applicationShouldTerminate(_ a: NSApplication) -> NSApplication.TerminateReply {

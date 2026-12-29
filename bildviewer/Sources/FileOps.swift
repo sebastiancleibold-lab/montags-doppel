@@ -26,7 +26,62 @@ final class FileOps {
     static func volume(of u: URL) -> Volume? {
         FS.volumes().filter { $0.path == "/" || u.path == $0.path || u.path.hasPrefix($0.path + "/") }.max { $0.path.count < $1.path.count }
     }
-    static func trash(on v: Volume) -> URL { URL(fileURLWithPath: v.path).appendingPathComponent(trashName) }
+    /// Nur für den Selbsttest: Papierkorb an anderem Ort erzwingen.
+    static let forced = ProcessInfo.processInfo.environment["DURCHBLICK_EIGENER_PAPIERKORB"].map { URL(fileURLWithPath: $0).appendingPathComponent(trashName) }
+    static func trash(on v: Volume) -> URL { (v.path == "/" ? forced : nil) ?? URL(fileURLWithPath: v.path).appendingPathComponent(trashName) }
+    private static func stamp(_ d: Date) -> String {
+        let f = DateFormatter(); f.locale = Locale(identifier: "en_US_POSIX"); f.dateFormat = "yyyy-MM-dd"
+        return f.string(from: d)
+    }
+
+    struct Bin { let volume: Volume; let url: URL; var files = 0; var bytes: Int64 = 0; var oldFiles = 0; var oldBytes: Int64 = 0; var oldDays: [URL] = [] }
+    /// Papierkörbe aller verbundenen Laufwerke; „alt“ heißt vor mindestens 30 Tagen gelöscht.
+    static func bins() -> [Bin] {
+        let limit = stamp(Date().addingTimeInterval(-30 * 86400)), k: Set<URLResourceKey> = [.fileSizeKey, .isRegularFileKey]
+        return FS.volumes().compactMap { v in
+            var b = Bin(volume: v, url: trash(on: v))
+            guard let days = try? FileManager.default.contentsOfDirectory(at: b.url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]) else { return nil }
+            for d in days {
+                let n = d.lastPathComponent
+                let old = n.count == 10 && n.first!.isNumber && n <= limit
+                if old { b.oldDays.append(d) }
+                guard let e = FileManager.default.enumerator(at: d, includingPropertiesForKeys: Array(k), options: [.skipsHiddenFiles]) else { continue }
+                for case let u as URL in e {
+                    guard let r = try? u.resourceValues(forKeys: k), r.isRegularFile == true else { continue }
+                    let s = Int64(r.fileSize ?? 0)
+                    b.files += 1; b.bytes += s
+                    if old { b.oldFiles += 1; b.oldBytes += s }
+                }
+            }
+            return b
+        }
+    }
+    /// Endgültig. Nur nach Rückfrage aufrufen, und nur für Ordner innerhalb eines Durchblick-Papierkorbs.
+    func destroy(_ dirs: [URL], _ done: @escaping ([String]) -> Void) {
+        pending += 1
+        queue.async {
+            var errors: [String] = []
+            for d in dirs where Self.isInTrash(d) {
+                do { try FileManager.default.removeItem(at: d) } catch { errors.append(error.localizedDescription) }
+            }
+            DispatchQueue.main.async { self.pending -= 1; done(errors) }
+        }
+    }
+    /// Alter Platz einer Datei im Papierkorb: …/@Durchblick-Papierkorb/<Datum>/<alter Pfad>
+    private static func origin(_ f: URL) -> URL? {
+        let c = f.pathComponents
+        guard let i = c.firstIndex(of: trashName), c.count > i + 2, let v = volume(of: f) else { return nil }
+        return c[(i + 2)...].reduce(URL(fileURLWithPath: v.path)) { $0.appendingPathComponent($1) }
+    }
+    func restore(_ files: [URL], _ done: @escaping (Outcome) -> Void) {
+        run(files, { f in
+            guard let o = Self.origin(f) else { throw CocoaError(.fileNoSuchFile) }
+            try FileManager.default.createDirectory(at: o.deletingLastPathComponent(), withIntermediateDirectories: true)
+            let t = Self.free(o)
+            try FileManager.default.moveItem(at: f, to: t)
+            return t
+        }) { o in if !o.done.isEmpty { self.undoStack.append(o.done) }; done(o) }
+    }
     static func isInTrash(_ u: URL) -> Bool { u.pathComponents.contains(trashName) }
 
     private func run(_ files: [URL], _ one: @escaping (URL) throws -> URL, _ done: @escaping (Outcome) -> Void) {
@@ -48,17 +103,15 @@ final class FileOps {
         }) { o in if !o.done.isEmpty { self.undoStack.append(o.done) }; done(o) }
     }
     func delete(_ files: [URL], _ done: @escaping (Outcome) -> Void) {
-        let day = DateFormatter(); day.locale = Locale(identifier: "en_US_POSIX"); day.dateFormat = "yyyy-MM-dd"
-        let today = day.string(from: Date())
+        let today = Self.stamp(Date())
         run(files, { f in
             guard let v = Self.volume(of: f) else { throw CocoaError(.fileNoSuchFile) }
-            let force = ProcessInfo.processInfo.environment["DURCHBLICK_EIGENER_PAPIERKORB"]
-            if !v.isNetwork, force == nil {
+            if !v.isNetwork, Self.forced == nil {
                 var t: NSURL?
                 if (try? FileManager.default.trashItem(at: f, resultingItemURL: &t)) != nil, let t { return t as URL }
             }
             // Netzlaufwerk ohne Mac-Papierkorb: eigener Ordner auf derselben Freigabe, Herkunft bleibt am Pfad ablesbar
-            let root = force.map { URL(fileURLWithPath: $0) } ?? Self.trash(on: v)
+            let root = Self.trash(on: v)
             let rel = f.deletingLastPathComponent().path.dropFirst(v.path == "/" ? 0 : v.path.count)
             let d = root.appendingPathComponent(today).appendingPathComponent(String(rel))
             try FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
@@ -88,6 +141,7 @@ final class FileOps {
 enum Targets {
     private static let d = UserDefaults.standard
     static var all: [String] { d.stringArray(forKey: "targets") ?? [] }
+    static func drop(_ u: URL) { d.set(all.filter { $0 != u.path }, forKey: "targets") }
     static func use(_ u: URL) {
         var a = all, t = d.dictionary(forKey: "targetTimes") as? [String: Double] ?? [:]
         if !a.contains(u.path) {

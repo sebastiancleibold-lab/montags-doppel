@@ -10,15 +10,15 @@ final class Bench {
     init(_ m: MainController, _ d: String, _ o: String) { self.m = m; dir = URL(fileURLWithPath: d); out = URL(fileURLWithPath: o) }
 
     func start() { Thread { self.watch() }.start(); Thread { self.run() }.start() }
-    /// Steht die Oberfläche länger als 20 s, wird festgehalten, woran.
+    /// Steht die Oberfläche länger als 10 s, wird festgehalten, woran.
     private func watch() {
         while true {
             let s = DispatchSemaphore(value: 0)
             DispatchQueue.main.async { s.signal() }
-            if s.wait(timeout: .now() + 20) == .timedOut {
+            if s.wait(timeout: .now() + 10) == .timedOut {
                 print("FEHLER  Oberfläche hängt")
                 let p = Process(); p.executableURL = URL(fileURLWithPath: "/usr/bin/sample")
-                p.arguments = ["\(getpid())", "2", "-mayDie"]
+                p.arguments = ["\(getpid())", "2", "-mayDie", "-file", out.appendingPathComponent("haenger.txt").path]
                 try? p.run(); p.waitUntilExit(); exit(3)
             }
             sleep(2)
@@ -81,6 +81,7 @@ final class Bench {
         for it in src.prefix(12) { try! fm.copyItem(at: it.url, to: a.appendingPathComponent(it.name)) }
         try! fm.copyItem(at: src[20].url, to: z.appendingPathComponent(src[0].name))     // Namenskonflikt
         let a0 = sums(a), z0 = sums(z)
+        Targets.all.forEach { Targets.drop(URL(fileURLWithPath: $0)) }
 
         ui { m.go(a) }
         _ = wait("Quelle") { m.grid.items.count == 12 && m.grid.visibleItems.allSatisfy { ThumbStore.shared.get($0) != nil } }
@@ -96,6 +97,7 @@ final class Bench {
         check("Gleichnamige Datei am Ziel unverändert", sums(z)[src[0].name] == z0.values.first)
         check("Ansicht zeigt 9 Bilder", ui { m.grid.items.count } == 9)
         ui { m.undoLast() }; idle("Rückgängig")
+        check("Ziffer 1 ist der Zielordner", Targets.all == [z.path])
         check("Rückgängig: alles wie vorher", sums(a) == a0 && sums(z) == z0)
         _ = wait("wieder 12") { m.grid.items.count == 12 }
 
@@ -107,6 +109,7 @@ final class Bench {
         _ = wait("wieder 12") { m.grid.items.count == 12 }
 
         ui { m.openViewer(m.grid.items[4]) }
+        let shown = ui { m.viewer.current!.name }
         let next = ui { m.grid.items[5].name }
         key(117, ""); idle("Löschen groß")
         check("Großansicht: Entf löscht und zeigt das nächste", ui { m.viewer.current?.name } == next && !ui { m.viewer.isHidden } && sums(a).count == 11)
@@ -114,12 +117,14 @@ final class Bench {
         shot("10-geloescht")
         ui { m.undoLast() }; idle("Rückgängig")
         _ = wait("wieder groß") { m.viewer.items.count == 12 && m.viewer.isSharp }
-        check("Großansicht: ⌘Z bringt das Bild zurück", sums(a) == a0 && ui { m.viewer.current?.name } == src[4].name)
+        check("Großansicht: ⌘Z bringt das Bild zurück", sums(a) == a0 && ui { m.viewer.current?.name } == shown)
         key(53, "\u{1b}")
         // Alles löschen und zurück
         ui { m.grid.selectAll(nil) }; key(117, ""); idle("alles")
         check("Alles gelöscht, Ordner leer", sums(a).isEmpty && ui { m.grid.items.isEmpty })
         ui { m.undoLast() }; idle("Rückgängig"); check("Alles zurück", sums(a) == a0)
+
+        if FileOps.forced != nil { bin(a, a0) }
 
         // Echte Maus: Rahmen aufziehen, dann auf die Ordnerkachel ziehen
         ui { m.go(base) }
@@ -134,6 +139,35 @@ final class Bench {
         usleep(1_500_000); idle("Ziehen")
         say((sums(z).count == 3 ? "OK      " : "HINWEIS ") + "Ziehen mit der Maus auf einen Ordner: \(sums(z).count - 1) von 2 angekommen")
         try? fm.removeItem(at: base)
+    }
+    /// Eigener Papierkorb: Anzeige im Baum, Zurücklegen, alte Tage getrennt löschen, leeren.
+    private func bin(_ a: URL, _ a0: [String: String]) {
+        let fm = FileManager.default, t = FileOps.forced!
+        ui { m.go(a) }; _ = wait("Quelle") { m.grid.items.count == 12 }
+        ui { m.grid.select(0) }; for _ in 0..<3 { key(124, "", .shift) }
+        key(117, ""); idle("Löschen")
+        _ = wait("Papierkorb im Baum") { m.tree.roots.contains { $0.bin && $0.title.contains("(4 ") } }
+        ui { m.go(t) }; _ = wait("Papierkorb offen") { !m.grid.loading && m.grid.items.count == 4 }
+        shot("12-papierkorb")
+        ui { m.grid.select(0) }; key(124, "", .shift)
+        ui { m.footLeft() }; idle("Zurücklegen")
+        check("Zwei aus dem Papierkorb zurückgelegt", sums(a).count == 10 && sums(a).allSatisfy { a0[$0.key] == $0.value })
+        let day = (try! fm.contentsOfDirectory(atPath: t.path)).first { !$0.hasPrefix(".") }!
+        try! fm.copyItem(at: t.appendingPathComponent(day), to: t.appendingPathComponent("2026-01-05"))
+        let b = FileOps.bins().first!
+        check("Alte Bilder erkannt", b.files == 4 && b.oldFiles == 2 && b.oldDays.count == 1)
+        ui { m.emptyTrash() }; _ = wait("Rückfrage") { m.window.attachedSheet != nil }
+        check("Vor der Rückfrage ist nichts gelöscht", FileOps.bins().first?.files == 4)
+        shot("13-leeren")
+        ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertFirstButtonReturn) }; usleep(500_000)
+        check("Abbrechen löscht nichts", FileOps.bins().first?.files == 4)
+        ui { m.emptyTrash() }; _ = wait("Rückfrage") { m.window.attachedSheet != nil }
+        ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertThirdButtonReturn) }; usleep(300_000); idle("alte")
+        check("Nur die alten gelöscht", FileOps.bins().first?.files == 2 && FileOps.bins().first?.oldFiles == 0)
+        ui { m.emptyTrash() }; _ = wait("Rückfrage") { m.window.attachedSheet != nil }
+        ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertSecondButtonReturn) }; usleep(300_000); idle("leeren")
+        check("Papierkorb geleert, übrige Bilder unberührt", FileOps.bins().allSatisfy { $0.files == 0 } && sums(a).count == 10)
+        _ = wait("Baum") { !m.tree.roots.contains { $0.bin } }
     }
     private func center(_ i: Int) -> CGPoint {
         let r = m.grid.rect(i), w = m.grid.convert(NSPoint(x: r.midX, y: r.minY + 8 + m.grid.thumb / 2), to: nil)
