@@ -38,6 +38,21 @@ final class Bench {
         p.arguments = ["-x", out.appendingPathComponent(n + ".png").path]
         try? p.run(); p.waitUntilExit()
     }
+    /// Taste wie von der Tastatur an den offenen Dialog; er muss sich davon schließen.
+    private func sheetKey(_ code: UInt16, _ ch: String, _ what: String) {
+        _ = wait("Dialog für \(what)") { m.window.attachedSheet != nil }
+        usleep(500_000)
+        ui {
+            let w = m.window.attachedSheet!
+            NSApp.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber,
+                                             context: nil, characters: ch, charactersIgnoringModifiers: ch, isARepeat: false, keyCode: code)!)
+        }
+        let t = now()
+        while ui({ m.window.attachedSheet != nil }), now() - t < 3000 { usleep(20_000) }
+        let ok = ui { m.window.attachedSheet == nil }
+        check(what, ok)
+        if !ok { ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .cancel) } }
+    }
     private func stat(_ n: String, _ a: [Double]) {
         let s = a.sorted()
         say(String(format: "%@: Median %.1f ms, 95%% %.1f ms, max %.1f ms (n=%d)", n, s[s.count / 2], s[min(s.count - 1, Int(Double(s.count) * 0.95))], s.last!, s.count))
@@ -171,9 +186,12 @@ final class Bench {
             ui { m.renameChosen(); m.dialog!.type(base) }
             _ = wait("Dialog") { m.window.attachedSheet != nil }
             if base == "Gardasee" { shot("20-serie") }
-            ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertFirstButtonReturn) }; usleep(300_000); idle("Serie")
+            sheetKey(36, "\r", "Eingabetaste bestätigt den Dialog"); usleep(300_000); idle("Serie")
         }
         ui { m.grid.selectAll(nil) }
+        ui { m.renameChosen(); m.dialog!.type("Nein") }
+        sheetKey(53, "\u{1b}", "Esc schließt den Dialog"); usleep(300_000); idle("Esc")
+        check("Esc benennt nichts um", sums(a) == s0)
         series("Gardasee")
         let g = sums(a)
         check("Serie: alle durchnummeriert, kein Bild verloren", g.count == s0.count && g["Gardasee 01.jpg"] != nil && g[String(format: "Gardasee %02d.jpg", s0.count)] != nil && Set(g.values) == all)
@@ -220,7 +238,7 @@ final class Bench {
         ui { m.emptyTrash() }; _ = wait("Rückfrage") { m.window.attachedSheet != nil }
         check("Vor der Rückfrage ist nichts gelöscht", FileOps.bins().first?.files == 4)
         shot("13-leeren")
-        ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertFirstButtonReturn) }; usleep(500_000)
+        sheetKey(53, "\u{1b}", "Esc bricht das Leeren ab"); usleep(500_000)
         check("Abbrechen löscht nichts", FileOps.bins().first?.files == 4)
         ui { m.emptyTrash() }; _ = wait("Rückfrage") { m.window.attachedSheet != nil }
         ui { m.window.endSheet(m.window.attachedSheet!, returnCode: .alertThirdButtonReturn) }; usleep(300_000); idle("alte")
