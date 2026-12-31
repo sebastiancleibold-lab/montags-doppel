@@ -32,12 +32,12 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         build()
         ThumbStore.shared.onReady = { [unowned self] it in
             grid.refresh(it)
-            if !viewer.isHidden, it === viewer.shown { viewer.update() }
-            if it === preview.item { preview.update() }
+            if !viewer.isHidden, it.key == viewer.shown?.key { viewer.update() }
+            if it.key == preview.item?.key { preview.update() }
         }
         PictureStore.shared.onReady = { [unowned self] it in
             if !viewer.isHidden { viewer.pictureReady(it) }
-            if it === preview.item { preview.update(); showInfo() }
+            if it.key == preview.item?.key { preview.update(); showInfo() }
         }
         let nc = NSWorkspace.shared.notificationCenter
         nc.addObserver(forName: NSWorkspace.didMountNotification, object: nil, queue: .main) { [unowned self] n in

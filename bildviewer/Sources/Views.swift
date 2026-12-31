@@ -94,7 +94,9 @@ final class GridView: NSView, NSDraggingSource, NSTextFieldDelegate {
         ThumbStore.shared.want(visible: items[vis].filter { !$0.isDir }, ahead: items[ahead].filter { !$0.isDir })
     }
     func refresh(_ it: Item) {
-        if items.indices.contains(it.index), items[it.index] === it { setNeedsDisplay(rect(it.index)) }
+        if items.indices.contains(it.index), items[it.index].key == it.key { return setNeedsDisplay(rect(it.index)) }
+        // Bestellt vor dem erneuten Lesen des Ordners: dieselbe Datei kann jetzt woanders stehen
+        if let i = range(visibleRect).first(where: { items[$0].key == it.key }) { setNeedsDisplay(rect(i)) }
     }
 
     override func draw(_ dirty: NSRect) {
@@ -632,7 +634,7 @@ final class ViewerView: CanvasView {
     func say(_ s: String) { note = s; update() }
 
     func pictureReady(_ it: Item) {
-        guard it === shown else { return }
+        guard it.key == shown?.key else { return }      // derselbe Ordner kann inzwischen neu gelesen sein
         update()
         if needsFull || (it.isPDF && pageCount > 1) { prefetch() }      // Seitenzahl ist erst jetzt bekannt
     }
