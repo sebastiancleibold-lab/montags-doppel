@@ -49,9 +49,28 @@ let st = laden(), offen = null, editId = null, editCat = null, toastT = 0;
 const L = () => st.lists[st.s];
 function speichern() { try { localStorage.setItem(KEY, JSON.stringify(st)); } catch (e) { toast('Speichern nicht möglich'); } }
 
-function render() {
+// Abgehaktes rutscht ans Ende der Kategorie. Erst kurz nach dem letzten Tippen, damit beim schnellen Abhaken nichts unter dem Finger wegspringt.
+let folge = null, sortT = 0, druck = false;
+function sortieren() {
+  clearTimeout(sortT);
+  sortT = setTimeout(() => {
+    if (druck || offen) return sortieren();
+    const alt = new Map([...document.querySelectorAll('.item')].map(e => [e.dataset.id, e.getBoundingClientRect().top]));
+    render();
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    document.querySelectorAll('.item').forEach(e => {
+      const d = (alt.get(e.dataset.id) ?? e.getBoundingClientRect().top) - e.getBoundingClientRect().top;
+      if (d) e.animate([{ transform: `translateY(${d}px)` }, { transform: 'none' }], { duration: 280, easing: 'ease-out' });
+    });
+  }, 600);
+}
+addEventListener('pointerdown', () => { druck = true; }, true);
+for (const t of ['pointerup', 'pointercancel']) addEventListener(t, () => { druck = false; }, true);
+
+function render(halten) {
   const l = L(), ges = l.items.length, x = l.items.filter(i => i.x).length;
   offen = null;
+  if (halten !== true) { folge = null; clearTimeout(sortT); }
   document.body.dataset.s = st.s;
   document.querySelector('meta[name=theme-color]').content = getComputedStyle(document.body).getPropertyValue('--bg1').trim();
   document.querySelectorAll('.seg button').forEach(b => b.setAttribute('aria-pressed', b.dataset.s === st.s));
@@ -70,7 +89,8 @@ function render() {
     t.onclick = () => oeffnen(c);
     box.append(t);
   } else {
-    const [its, cx] = teil(kat), sicht = its.filter(i => !(l.hide && i.x));
+    const [its, cx] = teil(kat), sicht = folge ? folge.map(id => its.find(i => i.id === id)).filter(Boolean)
+      : [...its.filter(i => !i.x), ...(l.hide ? [] : its.filter(i => i.x))];
     $('ch').textContent = kat;
     $('cp').textContent = its.length && cx === its.length ? `Alles gepackt (${cx})` : `${cx} von ${its.length} gepackt`;
     $('hide').hidden = !cx;
@@ -96,6 +116,7 @@ function zeile(i) {
   const it = el('div', 'item'), acts = el('div', 'acts'), row = el('div', 'row'), tick = el('button', 'tick'), b = el('span', 'box'), pen = el('button', 'pen');
   const e = el('button', 'e', 'Ändern'), d = el('button', 'd', 'Löschen');
   e.onclick = () => bearbeiten(i); d.onclick = () => loeschen(i);
+  it.dataset.id = i.id;
   acts.append(e, d);
   tick.dataset.k = 'i' + i.id;
   tick.setAttribute('role', 'checkbox'); tick.setAttribute('aria-checked', i.x);
@@ -107,7 +128,8 @@ function zeile(i) {
   tick.onclick = () => {
     if (row.wisch) { row.wisch = false; return; }
     if (offen) { zuklappen(); return; }
-    i.x = !i.x; speichern(); render();
+    folge = folge || [...document.querySelectorAll('.item')].map(e => +e.dataset.id);
+    i.x = !i.x; speichern(); render(true); sortieren();
   };
   return it;
 }
