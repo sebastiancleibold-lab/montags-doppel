@@ -13,6 +13,7 @@ const VORLAGE = {
     'Kleidung': ['6 Socken', '6 Unterhosen', '6 Unterhemden', '6 T-Shirts', '1 Troyer', '3 Pullover', '2 Rolli', '2 Jeans', '2 Hemden', '1 Schlafanzug', '1 Cap', 'Hausschuhe'],
     'Schnee & Kälte': ['1 Snowboardhose', '3 Skisocken', '2 Lange Unterhosen', '2 Mütze/Stirnband', '1 Handschuhe', '1 Schal', '1 Knie-/Handschoner', 'Sonnenbrille', 'Sonnencreme'],
     'Bad & Gesundheit': ['Zahnbürste/creme', 'Duschgel/Shampoo', 'Deo', 'Gel', 'Fön', 'Rasierzeug', 'Kontaktlinsen', 'Brille', 'Medikamente', 'Tempos', '1 Duschtuch', '1 Handtuch', '1 Badehose'],
+    'Technik & Dokumente': ['Reisepass', 'iPhone', 'iPad', 'Laptop', 'Ladekabel'],
     'Sonstiges': ['Buch', 'Schmusel']
   }
 };
