@@ -13,7 +13,7 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 
 ## Formate
 - Alles, was macOS lesen kann: JPEG, HEIC, PNG, TIFF, GIF, WebP, PSD (Gesamtbild) und Kamera-Rohdaten. Aus NEF, DNG usw. wird gezielt das eingebettete JPEG gelesen (`Raw.swift`).
-- PDF (`Pdf.swift`): ↓ ↑ blättert Seiten, → ← wechselt die Datei.
+- PDF (`Pdf.swift`): ↓ ↑ blättert Seiten und danach zur nächsten Datei, Leertaste und Rücktaste wechseln sofort die Datei.
 
 ## Verschieben und Löschen
 - Überschreibt nie: Bei gleichem Namen am Ziel wird „ (2)“ angehängt. ⌘Z macht rückgängig, solange die App läuft.
@@ -28,6 +28,9 @@ Schneller Bildviewer für den Mac nach dem Vorbild des alten ACDSee: Ordnerbaum 
 
 ## Eine Ebene höher
 - Erste Kachel „…“ (ein Klick), Rücktaste, ⌘↑ oder ein Teil der Pfadzeile oben. Ausgewählte Dateien lassen sich auf die Kachel ziehen und landen dann im übergeordneten Ordner.
+
+## Pfeiltasten in der Bildansicht
+- ↓ ↑ blättert im Ordner im Kreis. → ← wechselt zum nächsten oder vorigen Ordner auf derselben Ebene (samt Unterordnern), beim ersten und letzten bleibt die Ansicht stehen. ⌘→ ⌘← geht über die ganze Ordnerstruktur.
 
 ## Kacheln
 - Umschalter quadratisch oder Hochformat, für Bilder und PDF. Vorschauen sind immer unbeschnitten, die Wahl bleibt gespeichert.

@@ -531,8 +531,8 @@ final class ViewerView: CanvasView {
     private(set) var items: [Item] = []
     private(set) var index = 0
     var onClose: ((Item?) -> Void)?
-    var onEnd: ((Bool) -> Void)?
-    var onFolderFlip: ((Bool) -> Void)?
+    var onFolder: ((Bool) -> Void)?          // → ←: Nachbarordner
+    var onFolderFlip: ((Bool) -> Void)?      // mit ⌘: über die ganze Ordnerstruktur
     var onDelete: (() -> Void)?
     var onMove: (() -> Void)?
     var onRename: (() -> Void)?
@@ -544,7 +544,7 @@ final class ViewerView: CanvasView {
     private var direction = 1
     private var wheel: CGFloat = 0
     private var slideTimer: Timer?
-    private var note: String?
+    private(set) var note: String?
 
     override init(frame: NSRect) {
         super.init(frame: frame)
@@ -567,9 +567,9 @@ final class ViewerView: CanvasView {
     var shown: Item? { current?.at(page) }
     private var pageCount: Int { shown.flatMap { PictureStore.shared.get($0)?.pages } ?? current.flatMap { PictureStore.shared.get($0)?.pages } ?? 1 }
     /// Blättert im PDF seitenweise, an dessen Ende (und bei Bildern) zur nächsten Datei.
-    func turn(_ d: Int, crossing: Bool = true) {
+    func turn(_ d: Int) {
         let p = page + d
-        guard p >= 0, p < pageCount else { return step(d, crossing: crossing) }
+        guard p >= 0, p < pageCount else { return step(d) }
         page = p; zoom = nil; offset = .zero; note = nil; direction = d
         prefetch(); update()
     }
@@ -587,7 +587,12 @@ final class ViewerView: CanvasView {
     }
     private func prefetch() {
         let d = direction
-        let near = [0, d, 2 * d, 3 * d, -d, 4 * d, 5 * d].map { index + $0 }.filter(items.indices.contains).map { items[$0] }
+        let n = items.count
+        var near: [Item] = []
+        for k in [0, d, 2 * d, 3 * d, -d, 4 * d, 5 * d] where abs(k) < n {      // auch über das Ende hinweg
+            let it = items[((index + k) % n + n) % n]
+            if !near.contains(where: { $0 === it }) { near.append(it) }
+        }
         var list = near
         if let c = current, c.isPDF {
             let n = pageCount
@@ -601,9 +606,13 @@ final class ViewerView: CanvasView {
         guard let z = zoom, let it = shown, let p = PictureStore.shared.get(it), !p.isFull else { return false }
         return p.full.width * z * (window?.backingScaleFactor ?? 2) > CGFloat(p.image.width) * 1.05
     }
-    func step(_ d: Int, crossing: Bool = true) {
+    /// Blättert im Kreis: nach dem letzten Bild kommt wieder das erste.
+    func step(_ d: Int) {
         direction = d
-        if items.indices.contains(index + d) { go(index + d) } else if crossing { onEnd?(d > 0) }
+        if items.indices.contains(index + d) { return go(index + d) }
+        guard items.count > 1 else { return }
+        go(d > 0 ? 0 : items.count - 1)
+        say(d > 0 ? "Wieder beim ersten Bild   1 / \(items.count)" : "Weiter beim letzten Bild   \(items.count) / \(items.count)")
     }
     /// Nach Löschen oder Verschieben: gleich das nächste Bild zeigen.
     func remove(_ gone: Set<String>) {
@@ -687,15 +696,17 @@ final class ViewerView: CanvasView {
     func close() { stopSlideshow(); onClose?(current) }
 
     override func keyDown(with e: NSEvent) {
-        let cross = !e.isARepeat
+        let once = !e.isARepeat
         let mod = e.modifierFlags.contains(.command) || e.modifierFlags.contains(.control)
         switch e.keyCode {
-        case 117: if cross { onDelete?() }
-        case 51 where e.modifierFlags.contains(.command): if cross { onDelete?() }
-        case 125, 121: if mod { onFolderFlip?(true) } else { turn(1, crossing: cross) }
-        case 126, 116: if mod { onFolderFlip?(false) } else { turn(-1, crossing: cross) }
-        case 124, 49: if mod { onFolderFlip?(true) } else { step(1, crossing: cross) }
-        case 123, 51: if mod { onFolderFlip?(false) } else { step(-1, crossing: cross) }
+        case 117: if once { onDelete?() }
+        case 51 where e.modifierFlags.contains(.command): if once { onDelete?() }
+        case 125, 121: if mod { onFolderFlip?(true) } else { turn(1) }
+        case 126, 116: if mod { onFolderFlip?(false) } else { turn(-1) }
+        case 124: if once { (mod ? onFolderFlip : onFolder)?(true) }
+        case 123: if once { (mod ? onFolderFlip : onFolder)?(false) }
+        case 49: step(1)
+        case 51: step(-1)
         case 115: direction = 1; go(0)
         case 119: direction = -1; go(items.count - 1)
         case 53, 36, 76: close()
@@ -733,8 +744,8 @@ final class ViewerView: CanvasView {
             let before = wheel
             let sideways = abs(e.scrollingDeltaX) > abs(e.scrollingDeltaY)
             wheel += sideways ? e.scrollingDeltaX : e.scrollingDeltaY
-            if Int(before / 60) != Int(wheel / 60) { sideways ? step(wheel < before ? 1 : -1, crossing: false) : turn(wheel < before ? 1 : -1, crossing: false) }
-        } else if e.scrollingDeltaY != 0 { turn(e.scrollingDeltaY < 0 ? 1 : -1, crossing: false) }
+            if Int(before / 60) != Int(wheel / 60) { sideways ? step(wheel < before ? 1 : -1) : turn(wheel < before ? 1 : -1) }
+        } else if e.scrollingDeltaY != 0 { turn(e.scrollingDeltaY < 0 ? 1 : -1) }
     }
     override func magnify(with e: NSEvent) { zoomBy(1 + e.magnification, at: convert(e.locationInWindow, from: nil)) }
     private var dragged = false

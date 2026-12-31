@@ -351,9 +351,23 @@ final class Bench {
         shot("4-zoom")
         key(29, "0"); check("0 = einpassen", abs(ui { m.viewer.pic.bounds.width } - fitW) < 1)
         let old = ui { m.folder }
-        key(119, ""); key(124, "")
-        _ = wait("nächster Ordner") { m.folder != old && m.viewer.index == 0 }
-        check("Nach dem letzten Bild weiter in \(ui { m.folder }.lastPathComponent)", true)
+        let last = ui { m.viewer.items.count - 1 }
+        key(119, ""); key(125, "")
+        check("↓ nach dem letzten Bild zeigt wieder das erste", ui { m.viewer.index == 0 && m.folder == old })
+        key(126, ""); check("↑ vor dem ersten Bild zeigt das letzte", ui { m.viewer.index } == last)
+        key(125, ""); key(125, ""); check("↓ blättert im Ordner", ui { m.viewer.index } == 1)
+        key(126, ""); check("↑ blättert im Ordner zurück", ui { m.viewer.index } == 0)
+        key(123, ""); _ = wait("erster Ordner") { m.viewer.note == "Erster Ordner" }
+        check("← bleibt beim ersten Ordner", ui { m.folder == old && !m.viewer.isHidden })
+        key(124, ""); _ = wait("nächster Ordner") { m.folder != old && m.viewer.index == 0 }
+        let all = (try? FS.list(dir))?.dirs.map(\.name) ?? []
+        check("→ öffnet den nächsten Ordner", ui { m.folder.lastPathComponent } == all[1])
+        key(123, ""); _ = wait("voriger Ordner") { m.folder == old && !m.viewer.isHidden }
+        check("← öffnet den vorigen Ordner", true)
+        for n in all.dropFirst() { key(124, ""); _ = wait("→ " + n) { m.folder.lastPathComponent == n } }
+        key(124, ""); _ = wait("letzter Ordner") { m.viewer.note == "Letzter Ordner" }
+        check("→ bleibt beim letzten Ordner", ui { m.folder.lastPathComponent } == all.last)
+        for n in all.dropLast().dropFirst().reversed() { key(123, ""); _ = wait("← " + n) { m.folder.lastPathComponent == n } }
         _ = wait("scharf") { m.viewer.isSharp }
         shot("5-naechster-ordner")
         key(53, "\u{1b}"); check("Esc schließt die Ansicht", ui { m.viewer.isHidden })
@@ -416,7 +430,7 @@ final class Bench {
             key(125, ""); key(125, ""); _ = wait("Seite 3") { m.viewer.isSharp }
             check("Seite 3 ist quer (gedrehte Seite)", ui { let f = PictureStore.shared.get(m.viewer.shown!)!.full; return f.width > f.height })
             key(125, ""); check("Nach der letzten Seite kommt die nächste Datei", ui { m.viewer.index == i + 1 && m.viewer.page == 0 })
-            key(123, ""); key(124, ""); check("→ wechselt sofort die Datei", ui { m.viewer.index } == i + 1)
+            key(51, "\u{7f}"); key(49, " "); check("Leertaste wechselt sofort die Datei", ui { m.viewer.index } == i + 1)
             key(53, "\u{1b}")
         }
         let raws = dir.deletingLastPathComponent().appendingPathComponent("roh-echt")

@@ -118,12 +118,13 @@ enum FS {
         }
     }
 
-    /// Nächster/voriger Ordner mit Bildern in Baumreihenfolge, bleibt innerhalb des Laufwerks.
-    static func neighbour(of start: URL, forward: Bool, cancelled: () -> Bool) -> (URL, Listing)? {
+    /// Nächster/voriger Ordner mit Bildern in Baumreihenfolge, bleibt innerhalb des Laufwerks
+    /// und, falls angegeben, unterhalb von `within` (dieser Ordner selbst zählt nicht mit).
+    static func neighbour(of start: URL, forward: Bool, within: URL? = nil, cancelled: () -> Bool) -> (URL, Listing)? {
         let home = FileManager.default.homeDirectoryForCurrentUser.path
         func isTop(_ u: URL) -> Bool {
             let p = u.path
-            return p == "/" || p == home || u.deletingLastPathComponent().path == "/Volumes"
+            return p == within?.path || p == "/" || p == home || u.deletingLastPathComponent().path == "/Volumes"
         }
         func subs(_ u: URL) -> [URL] { ((try? list(u, dirsOnly: true))?.dirs ?? []).map(\.url) }
         func sibling(_ u: URL, _ d: Int) -> URL? {
@@ -151,6 +152,7 @@ enum FS {
                 } else {
                     if isTop(cur) { return nil }
                     cur = cur.deletingLastPathComponent()
+                    if cur.path == within?.path { return nil }
                 }
             }
             if let l = try? list(cur), !l.images.isEmpty { return (cur, l) }

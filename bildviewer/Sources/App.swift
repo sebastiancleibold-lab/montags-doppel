@@ -158,7 +158,7 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             viewer.leadingAnchor.constraint(equalTo: root.leadingAnchor), viewer.trailingAnchor.constraint(equalTo: root.trailingAnchor)])
         window.contentView = root
         viewer.onClose = { [unowned self] it in closeViewer(it) }
-        viewer.onEnd = { [unowned self] f in flip(f) }
+        viewer.onFolder = { [unowned self] f in flip(f, near: true) }
         viewer.onFolderFlip = { [unowned self] f in flip(f) }
 
         window.setContentSize(NSSize(width: 1280, height: 820))
@@ -280,16 +280,20 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
             push(true)
         }
     }
-    private func flip(_ forward: Bool) {
-        guard !deep else { viewer.say(forward ? "Letztes Bild" : "Erstes Bild"); return }
+    /// near: nur Ordner auf derselben Ebene wie der, in dem die Bildansicht geöffnet wurde (samt Unterordnern);
+    /// beim ersten und letzten bleibt die Ansicht stehen. Sonst über die ganze Ordnerstruktur.
+    private func flip(_ forward: Bool, near: Bool = false) {
+        guard !deep else { viewer.say("Mit Unterordnern sind schon alle Bilder in einer Liste"); return }
+        let within = near ? flipRoot : nil
         token += 1
         let t = token, from = folder, inViewer = !viewer.isHidden
         if inViewer { viewer.say(forward ? "Suche nächsten Ordner …" : "Suche vorigen Ordner …") }
         io.async {
-            let r = FS.neighbour(of: from, forward: forward) { DispatchQueue.main.sync { t != self.token } }
+            let r = FS.neighbour(of: from, forward: forward, within: within) { DispatchQueue.main.sync { t != self.token } }
             DispatchQueue.main.async { [self] in
                 guard t == token else { return }
-                guard let (u, l) = r else { if inViewer { viewer.say("Kein weiterer Ordner mit Bildern") }; return }
+                guard let (u, l) = r else { if inViewer { viewer.say(near ? (forward ? "Letzter Ordner" : "Erster Ordner") : "Kein weiterer Ordner mit Bildern") }; return }
+                if !near { flipRoot = u.deletingLastPathComponent() }
                 go(u, open: inViewer ? "" : nil, known: l)
                 if inViewer { viewer.say("Ordner: " + u.lastPathComponent + "   (\(l.images.count) Bilder)") }
             }
@@ -298,10 +302,12 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
 
     // MARK: Betrachter
 
+    private var flipRoot: URL?       // Ebene, auf der → ← die Ordner wechselt
     func openViewer(_ it: Item) {
         let imgs = listing.images
         guard let i = imgs.firstIndex(where: { $0 === it }) else { return }
         ThumbStore.shared.want(visible: [], ahead: [])      // Leitung frei für das große Bild
+        if viewer.isHidden { flipRoot = folder.deletingLastPathComponent() }
         viewer.isHidden = false
         viewer.open(imgs, at: i)
         window.makeFirstResponder(viewer)
@@ -703,10 +709,10 @@ final class MainController: NSObject, NSWindowDelegate, NSSplitViewDelegate {
         Buchstabe springt zum Namen, ⌘R neu einlesen, ⌘K QNAP
 
         Bildansicht
-        Leertaste, →, Mausrad: nächstes Bild; Rücktaste, ←: voriges
-        PDF: ↓ ↑ oder Mausrad blättert Seiten, → ← wechselt die Datei
-        Nach dem letzten Bild geht es im nächsten Ordner weiter
-        ⌘→ / ⌘← nächster / voriger Ordner
+        ↓, Leertaste, Mausrad: nächstes Bild; ↑, Rücktaste: voriges
+        Nach dem letzten Bild geht es beim ersten weiter
+        → / ← nächster / voriger Ordner; beim letzten / ersten bleibt es stehen
+        PDF: ↓ ↑ oder Mausrad blättert erst durch die Seiten, Leertaste springt zur nächsten Datei
         + − Zoom, 0 einpassen, 1 Originalgröße, Doppelklick wechselt
         F Vollbild, I Infos, R / L drehen (nur Ansicht), S Diaschau
         Esc oder Eingabe zurück zur Übersicht
