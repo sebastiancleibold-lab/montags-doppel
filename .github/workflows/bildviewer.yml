@@ -1,0 +1,46 @@
+name: Bildviewer (Mac-App)
+on:
+  push:
+    paths: ['bildviewer/**', '.github/workflows/bildviewer.yml']
+    branches-ignore: [main]
+concurrency:
+  group: bildviewer-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  bau:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15-intel, macos-26-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with: { path: '${{ runner.temp }}/t/roh', key: testfotos-3, enableCrossOsArchive: true }
+      - name: Bauen, nebenher Testbilder erzeugen
+        run: |
+          bildviewer/testdaten.sh "$RUNNER_TEMP/t" > testdaten.log 2>&1 & D=$!
+          bildviewer/build.sh
+          wait $D || { cat testdaten.log; exit 1; }
+          cat testdaten.log
+      - name: Test und Messung, lokale Platte
+        timeout-minutes: 5
+        run: |
+          mkdir -p out/lokal
+          DURCHBLICK_CACHE=$RUNNER_TEMP/c1 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/lokal"
+      - name: Test und Messung, nachgestelltes Netzlaufwerk
+        timeout-minutes: 5
+        if: ${{ !cancelled() }}
+        run: |
+          mkdir -p out/netz
+          DURCHBLICK_EIGENER_PAPIERKORB=$RUNNER_TEMP/papierkorb DURCHBLICK_SIM_MBPS=60 DURCHBLICK_SIM_MS=4 DURCHBLICK_CACHE=$RUNNER_TEMP/c2 bildviewer/build/Durchblick.app/Contents/MacOS/Durchblick --messen "$RUNNER_TEMP/t/fotos" "$PWD/out/netz"
+      - name: Ergebnisse ins Protokoll
+        if: ${{ !cancelled() }}
+        run: |
+          cd out; cp ../bildviewer/build/Durchblick.zip . || true
+          for f in */*.png; do sips -s format jpeg -s formatOptions 70 -Z 1600 "$f" --out "${f%.png}.jpg" >/dev/null; done
+          tar czf /tmp/o.tgz $(find . -not -path '*/ops-*' \( -name '*.jpg' -o -name '*.txt' -o -name '*.zip' \))
+          echo "@@@ANFANG"; base64 -b 2000 -i /tmp/o.tgz | sed 's/^/@@@/'; echo "@@@ENDE"
